@@ -111,7 +111,7 @@ test_blindui_kit.mjs     # Zero-dep Node.js kit test suite (17 tests across sour
 test_blindui_check.py    # Python unittest suite for blindui_check.py (15 static analysis tests)
 test_blindui_browser.py  # Headless Chrome desktop + mobile touch click-anywhere parity test (optional Playwright)
 LICENSE                  # PolyForm Noncommercial License 1.0.0
-NOTICE                   # Attribution, trademark reservation, and server-side scope notice
+NOTICE                   # Attribution and trademark notice
 ```
 
 ---
@@ -145,5 +145,5 @@ Special thanks and a public shoutout to the **Ripwire** team for building zero-d
 
 ## License
 
-Licensed under the PolyForm Noncommercial License 1.0.0 ([LICENSE](LICENSE)). See [NOTICE](NOTICE) for attribution, trademark reservations, and proprietary server-side scope boundaries. Commercial use requires a separate license from Blind Labs (https://blindlabs.ai).
+Licensed under the PolyForm Noncommercial License 1.0.0 ([LICENSE](LICENSE) and [NOTICE](NOTICE)). Commercial use requires a separate license from Blind Labs (https://blindlabs.ai).
 Copyright 2026 Blind Labs (https://blindlabs.ai).
