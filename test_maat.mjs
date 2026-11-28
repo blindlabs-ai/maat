@@ -438,7 +438,7 @@ async function runSuiteForBuild(label, filePath) {
     assert.equal(Maat.version, "1.0.0");
     for (const key of [
       "h", "svg", "sanitizeUrl", "md", "bindMdEditor", "notionEditor", "modal",
-      "bindAction", "bindGroup", "api", "defineRoutes", "setSigner", "_missingBindings",
+      "bindAction", "bindGroup", "api", "defineRoutes", "setSigner", "setTransport", "bridge", "_missingBindings",
     ]) {
       assert.ok(key in Maat, `Missing export ${key}`);
     }
@@ -1168,6 +1168,195 @@ async function runSuiteForBuild(label, filePath) {
     const noFetch = await Maat.api("GET /api/v1/inbox");
     assert.equal(noFetch.ok, false);
     assert.equal(noFetch.error, "fetch_unavailable");
+  });
+
+  await test(`${label}: bridge & setTransport (desktop #cap scrub, 403 fail-closed, mobile native sync/async, monotonic seq, 503 requireNative)`, async () => {
+    const CAP64 = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90";
+    const fetchCalls = [];
+    const replacedUrls = [];
+    env.location = { pathname: "/cockpit", search: "?v=1", hash: `#cap=${CAP64}&tab=vpn` };
+    env.history = {
+      replaceState(_st, _t, url) {
+        replacedUrls.push(url);
+        const hi = url.indexOf("#");
+        env.location.hash = hi >= 0 ? url.slice(hi) : "";
+      },
+    };
+    env.fetch = async (url, init) => {
+      fetchCalls.push({ url, init });
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ state: "connected", disclosure_accepted: true }),
+      };
+    };
+
+    Maat.defineRoutes({
+      "POST /api/toggle": {
+        auth: "cap_token",
+        req: { t: "obj", req: true, fields: { action: { t: "str", vals: ["connect", "disconnect"] } } },
+        res: { t: "obj", fields: { state: { t: "str", req: true }, disclosure_accepted: { t: "bool" } } },
+      },
+      "GET /api/status": {
+        auth: "cap_token",
+        res: { t: "obj", fields: { state: { t: "str", req: true }, seq: { t: "int" } } },
+      },
+    });
+
+    // 1. Desktop loopback: #cap= extraction + history.replaceState scrub preserving path/search/other hash
+    const dh = Maat.bridge();
+    assert.equal(dh.mode, "loopback");
+    assert.equal(dh.cap, CAP64);
+    assert.equal(dh.header, "X-Blind-Cap");
+    assert.deepEqual(replacedUrls, ["/cockpit?v=1#tab=vpn"]);
+    assert.equal(env.location.hash, "#tab=vpn");
+
+    // Solo #cap= hash scrubs completely to clean pathname+search
+    env.location.hash = `#cap=${CAP64}`;
+    const dh2 = Maat.bridge();
+    assert.equal(dh2.cap, CAP64);
+    assert.equal(replacedUrls[1], "/cockpit?v=1");
+    assert.equal(env.location.hash, "");
+
+    const deskOk = await Maat.api("POST /api/toggle", { body: { action: "connect" } });
+    assert.equal(deskOk.ok, true);
+    assert.equal(deskOk.status, 200);
+    assert.equal(deskOk.data.state, "connected");
+    assert.equal(fetchCalls.length, 1);
+    assert.equal(fetchCalls[0].init.headers["X-Blind-Cap"], CAP64);
+
+    // Counterfactual missing/invalid cap knockouts fail closed with 403 BEFORE fetch
+    for (const badOpts of [
+      { cap: "", body: { action: "connect" } },
+      { cap: "too_short", body: { action: "connect" } },
+    ]) {
+      const r = await Maat.api("POST /api/toggle", badOpts);
+      assert.equal(r.ok, false);
+      assert.equal(r.status, 403);
+      assert.equal(r.data, null);
+      assert.equal(r.error, "missing_cap");
+    }
+    Maat.bridge({ cap: false });
+    const stripped = await Maat.api("POST /api/toggle", { body: { action: "connect" } });
+    assert.equal(stripped.ok, false);
+    assert.equal(stripped.status, 403);
+    assert.equal(stripped.error, "missing_cap");
+
+    Maat.bridge(null);
+    const resetMiss = await Maat.api("POST /api/toggle", { body: { action: "connect" } });
+    assert.equal(resetMiss.ok, false);
+    assert.equal(resetMiss.status, 403);
+    assert.equal(resetMiss.error, "missing_cap");
+    assert.equal(fetchCalls.length, 1, "Missing-cap calls must never reach fetch()");
+
+    // 2. Mobile zero-port Android BlindNative.invoke (sync JSON string) + monotonic seq
+    const nativeSent = [];
+    let nativeMode = "ok";
+    env.BlindNative = {
+      invoke(raw) {
+        const msg = JSON.parse(raw);
+        nativeSent.push(msg);
+        if (nativeMode === "throw") throw new Error("jni_fault");
+        if (nativeMode === "bad_json") return "{broken";
+        if (nativeMode === "bad_ok") return JSON.stringify({ ok: 1, state: "connected" });
+        if (nativeMode === "bad_schema") return JSON.stringify({ ok: true, state: 42 });
+        if (nativeMode === "disclosure") return JSON.stringify({ ok: false, error: "disclosure_required" });
+        return JSON.stringify({ ok: true, state: "connected", disclosure_accepted: true, seq: msg.seq });
+      },
+    };
+    const mh = Maat.bridge({ cap: CAP64, requireNative: true });
+    assert.equal(mh.mode, "native");
+    const m1 = await Maat.api("POST /api/toggle", { body: { action: "connect" } });
+    const m2 = await Maat.api("GET /api/status");
+    assert.equal(m1.ok, true);
+    assert.equal(m1.status, 200);
+    assert.equal(m1.data.state, "connected");
+    assert.equal(m1.data.disclosure_accepted, true);
+    assert.equal(m2.ok, true);
+    assert.equal(m2.data.seq, 2);
+    assert.equal(mh.seq(), 2);
+    assert.deepEqual(
+      nativeSent.map((x) => [x.cmd, x.method, x.path, x.seq, x.cap]),
+      [
+        ["toggle", "POST", "/api/toggle", 1, CAP64],
+        ["status", "GET", "/api/status", 2, CAP64],
+      ]
+    );
+    assert.deepEqual(nativeSent[0].payload, { action: "connect" });
+
+    nativeMode = "disclosure";
+    const mDisc = await Maat.api("POST /api/toggle", { body: { action: "connect" } });
+    assert.equal(mDisc.ok, false);
+    assert.equal(mDisc.status, 403);
+    assert.equal(mDisc.error, "disclosure_required");
+
+    nativeMode = "bad_schema";
+    const mSchema = await Maat.api("POST /api/toggle", { body: { action: "connect" } });
+    assert.equal(mSchema.ok, false);
+    assert.equal(mSchema.error, "response_schema_error");
+
+    nativeMode = "bad_json";
+    const mJson = await Maat.api("GET /api/status");
+    assert.equal(mJson.ok, false);
+    assert.equal(mJson.error, "bridge_error");
+
+    nativeMode = "throw";
+    const mThrow = await Maat.api("GET /api/status");
+    assert.equal(mThrow.ok, false);
+    assert.equal(mThrow.error, "bridge_error");
+
+    nativeMode = "bad_ok";
+    const mBadOk = await Maat.api("GET /api/status");
+    assert.equal(mBadOk.ok, false);
+    assert.equal(mBadOk.error, "bad_bridge");
+    delete env.BlindNative;
+
+    // 3. Mobile zero-port iOS webkit.messageHandlers.BlindNative.postMessage (Promise)
+    const wkSent = [];
+    env.webkit = {
+      messageHandlers: {
+        BlindNative: {
+          async postMessage(msg) {
+            wkSent.push(msg);
+            return { ok: true, state: "connected", disclosure_accepted: true, seq: msg.seq };
+          },
+        },
+      },
+    };
+    const wh = Maat.bridge({ cap: CAP64, requireNative: true });
+    assert.equal(wh.mode, "native");
+    const w1 = await Maat.api("POST /api/toggle", { body: { action: "connect" } });
+    assert.equal(w1.ok, true);
+    assert.equal(w1.data.state, "connected");
+    assert.equal(wkSent.length, 1);
+    assert.equal(wkSent[0].cmd, "toggle");
+    assert.equal(wkSent[0].seq, 1);
+    assert.equal(wkSent[0].cap, CAP64);
+    delete env.webkit;
+
+    // 4. requireNative: true fails closed with 503 no_bridge when no native host exists (never calls fetch)
+    const uh = Maat.bridge({ cap: CAP64, requireNative: true });
+    assert.equal(uh.mode, "unavailable");
+    const noBr = await Maat.api("POST /api/toggle", { body: { action: "connect" } });
+    assert.equal(noBr.ok, false);
+    assert.equal(noBr.status, 503);
+    assert.equal(noBr.error, "no_bridge");
+    assert.equal(fetchCalls.length, 1, "requireNative must never fall back to fetch()");
+
+    // 5. Custom Maat.setTransport + clean bridge(null) reset
+    Maat.bridge(null);
+    let customSeen = null;
+    Maat.setTransport(async (req, hdrs) => {
+      customSeen = { req, hdrs };
+      return { ok: true, data: { state: "custom_ok", disclosure_accepted: true } };
+    });
+    const cRes = await Maat.api("POST /api/toggle", { cap: CAP64, body: { action: "disconnect" } });
+    assert.equal(cRes.ok, true);
+    assert.equal(cRes.data.state, "custom_ok");
+    assert.equal(customSeen.req.cmd, "toggle");
+    assert.equal(customSeen.hdrs["X-Blind-Cap"], CAP64);
+    assert.equal(Maat.bridge(null), null);
+    env.fetch = null;
   });
 
   const findBlockEd = (host, idx = 0) => {

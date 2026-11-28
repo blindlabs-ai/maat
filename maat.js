@@ -44,14 +44,23 @@
     _nf = "maat-nb-focus",
     _ne = "maat-nb-empty",
     _dp = "data-placeholder",
+    _ck = "click",
+    _kd = "keydown",
+    _bs = "Backspace",
     isS = (v) => typeof v == "string",
     isF = (v) => typeof v == "function",
     isN = (v) => typeof v == "number",
     isO = (v) => !!v && typeof v == "object" && !I(v),
     isL = (k) => k == _u || k == _o,
+    mn = Math.min,
+    mx = Math.max,
+    gcs = (e) => R?.getComputedStyle?.(e),
     ln = (x) => x.length,
     sl = (s, a, b) => s.slice(a, b),
     ix = (a, b, c) => a.indexOf(b, c),
+    rep = (s, a, b) => s.replace(a, b),
+    rx = (r, s) => r.test(s),
+    sc = (r) => r?.startContainer,
     doc = () => R?.document || N,
     ce = (d, t) => d.createElement(t),
     tn = (d, s) => d.createTextNode(s),
@@ -59,7 +68,7 @@
     ins = (p, c, r) => p.insertBefore(c, r),
     rm = (p, c) => p.removeChild(c),
     sa = (e, k, v) => e?.setAttribute?.(k, v),
-    on = (e, t, f) => e?.addEventListener?.(t, f),
+    on = (e, t, f) => (e?.addEventListener?.(t, f), () => e?.removeEventListener?.(t, f)),
     cl = (e, k, x) => e?.classList?.[x ? "add" : "remove"](k),
     byId = (i, d = doc()) => d?.getElementById?.(i),
     lc = (s) => s.toLowerCase(),
@@ -74,19 +83,19 @@
     /* Strict URL allowlist: https, mailto (no header injection), optional relative/blob. */
     su = (a, o, r, b) => {
       if (!isS(a)) return N;
-      let s = a.replace(/^ +| +$/g, ""), i = ix(s, ":"), p, k, m, j, q;
-      if (!s || ln(s) > 2048 || /^\/\/|[\x00-\x20\x7f\\\x80-\x9f]/.test(s)) return N;
-      if (i < 0) return /&#|&(?:colon|tab|newline);/i.test(s) ? N : (r || o?.allowRelative === true) && /^\.?\//.test(s) ? s : N;
-      if (!/^[a-z]+$/i.test(p = sl(s, 0, i))) return N;
+      let s = rep(a, /^ +| +$/g, ""), i = ix(s, ":"), p, k, m, j, q;
+      if (!s || ln(s) > 2048 || rx(/^\/\/|[\x00-\x20\x7f\\\x80-\x9f]/, s)) return N;
+      if (i < 0) return rx(/&#|&(?:colon|tab|newline);/i, s) ? N : (r || o?.allowRelative === !0) && rx(/^\.?\//, s) ? s : N;
+      if (!rx(/^[a-z]+$/i, p = sl(s, 0, i))) return N;
       k = lc(p);
-      return (b || o?.allowDownloadBlob === true) && k == "blob" ? (ln(s) > 5 ? s : N)
+      return (b || o?.allowDownloadBlob === !0) && k == "blob" ? (ln(s) > 5 ? s : N)
         : k == "https" ? ((m = /^https:\/\/[a-z\d-]+(?:\.[a-z\d-]+)+(?::([1-9]\d{0,4}))?(?:[/?#]|$)/i.exec(s)) && (!m[1] || +m[1] <= 65535) ? "https://" + sl(s, 8) : N)
-        : k == "mailto" ? ((p = sl(s, 7), j = ix(p, "?"), m = j < 0 ? p : sl(p, 0, j), q = j < 0 ? N : sl(p, j + 1), m && ln(m) <= 254 && MR.test(m) && (q === N || !/%0[ad0]/i.test(q) && /^subject=(?:[a-z\d._~+\-!'()*,:@\/]|%[\da-f]{2})*$/i.test(q))) ? "mailto:" + p : N)
+        : k == "mailto" ? ((p = sl(s, 7), j = ix(p, "?"), m = j < 0 ? p : sl(p, 0, j), q = j < 0 ? N : sl(p, j + 1), m && ln(m) <= 254 && rx(MR, m) && (q === N || !rx(/%0[ad0]/i, q) && rx(/^subject=(?:[a-z\d._~+\-!'()*,:@\/]|%[\da-f]{2})*$/i, q))) ? "mailto:" + p : N)
         : N;
     },
 
     addCh = (d, p, c) => {
-      if (c != N && c !== false) I(c) ? c.map((x) => addCh(d, p, x)) : ap(p, isO(c) && isN(c.nodeType) ? c : tn(d, S(c)));
+      if (c != N && c !== !1) I(c) ? c.map((x) => addCh(d, p, x)) : ap(p, isO(c) && isN(c.nodeType) ? c : tn(d, S(c)));
       return p;
     },
 
@@ -100,8 +109,8 @@
     tx = (n) => n.nodeValue ?? n.data ?? "",
     setTx = (n, v) => { "nodeValue" in n ? (n.nodeValue = v) : (n.data = v); },
     zws = "\u200b",
-    stripZ = (s) => s.replace(/\u200b/g, ""),
-    normS = (s) => stripZ(s).replace(/\u00a0/g, " "),
+    stripZ = (s) => rep(s, /\u200b/g, ""),
+    normS = (s) => rep(stripZ(s), /\u00a0/g, " "),
     sTx = (n) => normS(tx(n)),
     elE = (d, u, t, x) => { let e = ce(d, t); x != N && ap(e, tn(d, x)); return ap(u, e); },
     mkA = (d, h) => { let e = ce(d, "a"); sa(e, "href", h); sa(e, "target", "_blank"); sa(e, "rel", "noopener noreferrer nofollow"); return e; },
@@ -138,7 +147,7 @@
           k < 0 || k >= e ? (m |= 4, i++) : k > i + 1 ? (W(i), elE(d, u, _c, sl(t, i + 1, k)), i = b = k + 1) : i += 2;
         } else if (c == 42) {
           let f = i + 1 < e && cc(t, i + 1) == 42, k = f ? 1 : 2, n = 1 + f, r;
-          if (!(m & k) && (r = mdK(t, i, e, f)) >= 0) { W(i); mdP(d, q, t, i + n, r, elE(d, u, f ? "strong" : "em"), x + 1, l); i = b = r + n; }
+          if (!(m & k) && (r = mdK(t, i, e, f)) >= 0) { W(i); mdP(d, q, t, i + n, r, elE(d, u, f ? _st : "em"), x + 1, l); i = b = r + n; }
           else { r == -1 && (m |= k); i += f && i + 2 < e && cc(t, i + 2) == 32 ? 2 : 1; }
         } else if (c == 91 && !l || c == 33 && i + 1 < e && cc(t, i + 1) == 91) {
           let f = c == 33, n = i + f, k, r, z;
@@ -151,7 +160,7 @@
                 if (f) { i = r + 1; continue; }
                 if (k > n + 1) {
                   z = su(sl(t, k + 2, r)); W(i);
-                  if (z) mdP(d, q, t, n + 1, k, ap(u, mkA(d, z)), x + 1, true);
+                  if (z) mdP(d, q, t, n + 1, k, ap(u, mkA(d, z)), x + 1, !0);
                   else ap(u, tn(d, sl(t, n + 1, k)));
                   i = b = r + 1; continue;
                 }
@@ -169,79 +178,86 @@
       let d = doc(), p = d.createDocumentFragment();
       if (a == N) return p;
       let g = o.maxBytes > 0 ? o.maxBytes : 262144,
-        q = o.maxDepth >= 1 ? Math.min(o.maxDepth, 16) : 8,
-        s = S(a), w = false,
+        q = o.maxDepth >= 1 ? mn(o.maxDepth, 16) : 8,
+        s = S(a), w = !1,
         E = (u, t, x) => elE(d, u, t, x),
         F = (u, x) => ap(u, tn(d, x)),
-        Q = (t, u, x) => mdP(d, q, t, 0, ln(t), u, x, false),
-        X = (t) => { let m = RL.exec(t); return m && [m[3] ? "ol" : "ul", ln(m[1]), m[3] ? +m[3] : 1, m[4]]; },
+        Q = (t, u, x) => mdP(d, q, t, 0, ln(t), u, x, !1),
+        X = (t) => { let m = RL.exec(t); return m && [m[3] ? _o : _u, ln(m[1]), m[3] ? +m[3] : 1, m[4]]; },
         Y = (t, i, u, x) => {
           let f = X(t[i]), e = E(u, f[0]), c, k, b, r;
-          f[0] == "ol" && f[2] != 1 && sa(e, "start", S(f[2]));
+          f[0] == _o && f[2] != 1 && sa(e, "start", S(f[2]));
           while (i < ln(t) && (c = X(t[i])) && c[1] == f[1] && c[0] == f[0]) {
             k = E(e, "li"); Q(c[3], k, x); b = [];
             while (++i < ln(t) && (r = X(t[i])) && r[1] > f[1]) b.push(t[i]);
             if (x + 1 < q) for (let j = 0; j < ln(b);) j = Y(b, j, k, x + 1);
-            else b.map((y) => (E(k, "br"), F(k, y)));
+            else b.map((y) => (E(k, _b), F(k, y)));
           }
           return i;
         },
         Z = (t, u, x) => {
           for (let i = 0; i < ln(t);) {
             let c = t[i], m, b, e, k, r, j;
-            if (RB.test(c)) i++;
+            if (rx(RB, c)) i++;
             else if (m = RF.exec(c)) {
               for (b = [], k = ln(m[1]), i++; i < ln(t); i++) {
                 if ((j = RC.exec(t[i])) && ln(j[1]) >= k) { i++; break; }
                 b.push(t[i]);
               }
               e = E(E(u, "pre"), _c, b.join(_n));
-              RG.test(r = m[2].trim()) && sa(e, "data-lang", r);
+              rx(RG, r = m[2].trim()) && sa(e, "data-lang", r);
             } else if (m = RH.exec(c)) { Q(m[2], E(u, "h" + ln(m[1])), x); i++; }
-            else if (RR.test(c)) { E(u, _h); i++; }
+            else if (rx(RR, c)) { E(u, _h); i++; }
             else if (c[0] == ">") {
               for (b = []; i < ln(t) && t[i][0] == ">";) { r = t[i++]; b.push(sl(r, r[1] == " " ? 2 : 1)); }
               x >= q ? (e = E(u, _p), b.map((y, n) => (n && E(e, _b), F(e, y)))) : Z(b, E(u, "blockquote"), x + 1);
-            } else if (RL.test(c)) i = Y(t, i, u, x);
-            else for (e = E(u, _p), j = 0; i < ln(t) && !RP.test(t[i]); j++, i++) { j && E(e, _b); Q(t[i], e, x); }
+            } else if (rx(RL, c)) i = Y(t, i, u, x);
+            else for (e = E(u, _p), j = 0; i < ln(t) && !rx(RP, t[i]); j++, i++) { j && E(e, _b); Q(t[i], e, x); }
           }
         };
       if (ln(s) * 3 > g)
         for (let b = 0, i = 0; i < ln(s);) {
           let c = cc(s, i), r = (c & 64512) == 55296 && (cc(s, i + 1) & 64512) == 56320;
-          if ((b += c < 128 ? 1 : c < 2048 ? 2 : r ? 4 : 3) > g) { s = sl(s, 0, i); w = true; break; }
+          if ((b += c < 128 ? 1 : c < 2048 ? 2 : r ? 4 : 3) > g) { s = sl(s, 0, i); w = !0; break; }
           i += 1 + r;
         }
       s && Z(s.split(/\r?\n/), p, 0);
-      w && (E(p, _p, "Preview truncated at " + Math.max(1, g / 1024 + .5 | 0) + " KiB; full text preserved.").className = (isS(o.classPrefix) ? o.classPrefix : "md-") + "trunc");
+      w && (E(p, _p, "Preview truncated at " + mx(1, g / 1024 + .5 | 0) + " KiB; full text preserved.").className = (isS(o.classPrefix) ? o.classPrefix : "md-") + "trunc");
       return p;
     },
 
     mb = [],
-    markB = (b, k) => R && ((R[b] = isO(R[b]) ? R[b] : Object.create(N))[k] = true),
+    markB = (b, k) => R && ((R[b] = isO(R[b]) ? R[b] : Object.create(N))[k] = !0),
 
-    ba = (i, f, v = "click", o = {}) => {
+    ba = (i, f, v = _ck, o = {}) => {
       let e = byId(i);
-      if (!e) { mb.push(i); o.strict !== false && fail("missing_id:" + i); return () => {}; }
+      if (!e) { mb.push(i); o.strict !== !1 && fail("missing_id:" + i); return () => {}; }
       markB("__maat_bound_ids", i);
-      let l = o.lock !== false, b = false,
-        z = () => { b = false; l && e.removeAttribute?.("aria-busy"); },
+      let l = o.lock !== !1, b = !1,
+        z = () => { b = !1; l && e.removeAttribute?.("aria-busy"); },
         g = (x) => {
           if (l && b) return;
-          b = true; l && sa(e, "aria-busy", "true");
+          b = !0; l && sa(e, "aria-busy", "true");
           let r;
           try { r = f.call(e, x); } catch (k) { z(); throw k; }
           return r && isF(r.then) ? r.then((u) => (z(), u), (k) => { z(); throw k; }) : (z(), r);
         };
-      on(e, v, g);
-      return () => e.removeEventListener(v, g);
+      return on(e, v, g);
     },
 
     ms = [],
     ct = Object.create(N),
     eb = N,
     sg = N,
-    np = (r) => r.split("?", 1)[0].replace(/^(?:\.\/|([^/]))/, "/$1"),
+    tr = N,
+    cp = "",
+    sq = 0,
+    _hc = "X-Blind-Cap",
+    hd = _hc,
+    Js = JSON.stringify,
+    Jp = JSON.parse,
+    okC = (s) => isS(s) && rx(/^[\w.~-]{16,256}$/, s) ? s : "",
+    np = (r) => rep(r.split("?", 1)[0], /^(?:\.\/|([^/]))/, "/$1"),
     spR = (r, m) => { let i = ix(r, " "); return i > 0 ? [sl(r, 0, i).toUpperCase(), sl(r, i + 1)] : [(m || "GET").toUpperCase(), r]; },
 
     cs = (v, s, p) => {
@@ -249,13 +265,13 @@
       let E = (x) => p + ":" + x, t = s.t, g = (n) => s.min != N && n < s.min ? E("min") : s.max != N && n > s.max ? E("max") : N, e;
       if (v == N) return s.req ? E("required") : N;
       e = t == "str" ? (!isS(v) ? E(t) : g(ln(v)))
-        : t == "email" ? (!isS(v) || ln(v) > 254 || !MR.test(v) ? E(t) : N)
+        : t == "email" ? (!isS(v) || ln(v) > 254 || !rx(MR, v) ? E(t) : N)
         : t == "int" || t == "num" ? (!Number.isFinite(v) || t == "int" && v % 1 ? E(t) : g(v))
         : t == "bool" ? (typeof v != "boolean" ? E(t) : N)
         : t == "arr" ? (!I(v) ? E(t) : g(ln(v)) || s.of && v.reduce((a, x, i) => a || cs(x, s.of, p + "[" + i + "]"), N))
         : t == "obj" ? (!isO(v) ? E(t) : ent(s.fields || {}).reduce((a, [k, f]) => a || cs(v[k], f, p + "." + k), N))
         : N;
-      return e || (I(s.vals) && !s.vals.includes(v) ? E("enum") : N);
+      return e || (I(s.vals) && ix(s.vals, v) < 0 ? E("enum") : N);
     },
 
     clr = (u) => { while (u.firstChild) rm(u, u.firstChild); },
@@ -264,7 +280,7 @@
     keyFmt = (e) => (e.ctrlKey || e.metaKey) && !e.altKey && { b: "bold", i: "italic", k: "link" }[lc(e.key || "")],
 
     fmtMd = (v, i, j, k) => {
-      k = k == "list" ? "ul" : k == "quote" ? "bq" : k;
+      k = k == "list" ? _u : k == "quote" ? _q : k;
       let x = sl(v, i, j), u, b, e, p = BK[k], y;
       if (p) {
         u = (x || { h1: "Heading", h2: "Section", h3: "Subsection" }[k] || "Item").split(_n).map((l) => p + l).join(_n);
@@ -273,7 +289,7 @@
       y = {
         bold: ["**", "bold text"],
         italic: ["*", "italic text"],
-        code: x.includes(_n) ? ["```\n", "", "\n```"] : ["`", _c],
+        code: ix(x, _n) >= 0 ? ["```\n", "", "\n```"] : ["`", _c],
         codeblock: ["```\n", "", "\n```"],
         link: ["[", "link text", "](https://)"],
         hr: ["\n---\n", "", ""]
@@ -290,26 +306,23 @@
     mkB = (q, k = _p, m = "", v = "", g = _n + _n, r = N) => ({ k: k, m: m, v: v, g: g, r: r, q: q }),
 
     fmtTa = (a, k) => {
-      if (!a) return false;
+      if (!a) return !1;
       let [v, i, j] = sel(a), r = fmtMd(v, i, j, k);
-      if (!r) return false;
+      if (!r) return !1;
       a.setRangeText ? a.setRangeText(r[0], i, j, "end") : (a.value = sl(v, 0, i) + r[0] + sl(v, j));
       a.setSelectionRange?.(r[1], r[2]); a.focus?.();
-      return true;
+      return !0;
     },
 
     /* Lossless block parser & serializer for Maat.notionEditor (bit-exact roundtrip). */
     parseN = (s) => {
       let L = s.split(/(\r?\n)/), b = [], g = "", i = 0, c, e, m, f, r, p, a, q,
         P = (k, m, v, r, q) => {
-          if (!ln(b) && /^\n+$/.test(g)) {
-            let n0 = Math.min(ln(g), 40);
-            for (let j = 0; j < n0; j++) b.push(mkB(0, _p, "", "", j ? _n : ""));
-            g = sl(g, n0 - 1);
-          } else if (ln(b) && /^\n{3,}$/.test(g)) {
-            let n0 = Math.min(ln(g) - 2, 40);
-            for (let j = 0; j < n0; j++) b.push(mkB(0, _p, "", "", j ? _n : _n + _n));
-            g = sl(g, n0 + 1);
+          let f0 = ln(b) ? 2 : 0;
+          if (rx(/^\n+$/, g) && ln(g) > f0) {
+            let n0 = mn(ln(g) - f0, 40);
+            for (let j = 0; j < n0; j++) b.push(mkB(0, _p, "", "", j ? _n : f0 ? _n + _n : ""));
+            g = sl(g, n0 + f0 - 1);
           }
           b.push(mkB(q, k, m, v, g, r)); g = p;
         },
@@ -324,13 +337,13 @@
       ln(L) > 1 && !L[ln(L) - 1] && L.pop();
       for (; i < ln(L);) {
         c = L[i]; p = e = L[i + 1] || ""; i += 2;
-        RB.test(c) ? (g += c + e)
-        : (m = RF.exec(c)) ? (f = ln(m[1]), q = m[2].trim(), P(_c, RG.test(q) ? q : "", W(() => 1, 1), r))
+        rx(RB, c) ? (g += c + e)
+        : (m = RF.exec(c)) ? (f = ln(m[1]), q = m[2].trim(), P(_c, rx(RG, q) ? q : "", W(() => 1, 1), r))
         : (m = RH.exec(c)) ? P("h" + ln(m[1]), m[1] + " ", m[2], c)
-        : RR.test(c) ? P(_h, _d, "", c)
+        : rx(RR, c) ? P(_h, _d, "", c)
         : c[0] == ">" ? P(_q, "> ", W((z) => z[0] == ">", 0), r)
         : (m = RL.exec(c)) ? P(m[3] ? _o : _u, m[1] + (m[3] ? m[3] + ". " : m[2] + " "), m[4], c)
-        : P(_p, "", W((z) => !RP.test(z)), r);
+        : P(_p, "", W((z) => !rx(RP, z)), r);
       }
       !ln(b) ? b.push(mkB(0, _p, "", "", "", "")) : b[ln(b) - 1].k == _h && b.push(mkB(1));
       return [b, g];
@@ -339,28 +352,28 @@
     serN = (b) => {
       if (b.r != N) return b.r;
       let k = b.k, v = b.v, f = "```";
-      if (k == _c) { while (v.includes(f)) f += "`"; return f + (b.m || "") + _n + v + _n + f; }
-      return k == _h ? b.m || _d : k == "bq" ? v.split(_n).map((l) => "> " + l).join(_n) : (k == _p ? "" : b.m) + v;
+      if (k == _c) { while (ix(v, f) >= 0) f += "`"; return f + (b.m || "") + _n + v + _n + f; }
+      return k == _h ? b.m || _d : k == _q ? v.split(_n).map((l) => "> " + l).join(_n) : (k == _p ? "" : b.m) + v;
     },
 
     isIn = (p, n) => { for (; n; n = n.parentNode) if (n == p) return 1; },
     hasAnc = (r, n, t) => { for (; n && n != r; n = n.parentNode) if (nt(n) == 1 && tg(n) == t) return n; },
     txtOf = (n) => nt(n) == 3 ? tx(n) : ch(n).reduce((a, c) => a + txtOf(c), ""),
     lastTx = (n) => !n ? N : nt(n) == 3 ? n : ch(n).reduceRight((r, c) => r || lastTx(c), N),
-    lastIdx = (k, t) => { let i = ln(k) - 1; if (t) while (i >= 0 && nt(k[i]) == 3 && !sTx(k[i])) i--; return i; },
-    cleanZ = (u) => { for (let n of ch(u)) nt(n) == 3 ? (tx(n) == zws ? rm(u, n) : ix(tx(n), zws) >= 0 && setTx(n, sTx(n))) : cleanZ(n); },
-    fillSeg = (u, s, q) => {
+    lIx = (k, t) => { let i = ln(k) - 1; if (t) while (i >= 0 && nt(k[i]) == 3 && !sTx(k[i])) i--; return i; },
+    clZ = (u) => { for (let n of ch(u)) nt(n) == 3 ? (tx(n) == zws ? rm(u, n) : ix(tx(n), zws) >= 0 && setTx(n, sTx(n))) : clZ(n); },
+    fSeg = (u, s, q) => {
       let d = doc(), L = s.split(_n), i = 0;
-      for (; i < ln(L); i++) { i && ap(u, ce(d, _b)); L[i] && mdP(d, q, L[i], 0, ln(L[i]), u, 0, false); }
+      for (; i < ln(L); i++) { i && ap(u, ce(d, _b)); L[i] && mdP(d, q, L[i], 0, ln(L[i]), u, 0, !1); }
     },
-    fillEd = (u, v, q) => { clr(u); fillSeg(u, v, q); v && cc(v, ln(v) - 1) == 10 && ap(u, ce(doc(), _b)); },
+    fillEd = (u, v, q) => { clr(u); fSeg(u, v, q); v && cc(v, ln(v) - 1) == 10 && ap(u, ce(doc(), _b)); },
     tagW = (c) => {
       let t = tg(c), h, m = { strong: "**", b: "**", em: "*", i: "*", code: "`" }[t], s;
-      if (m) return (s = t == _c ? normS(txtOf(c)) : serDom(c, 0)) ? [m, m, s] : ["", "", ""];
-      return t == "a" ? ((s = serDom(c, 0)) && (h = su(c.getAttribute?.("href") || "")) ? ["[", "](" + h + ")", s] : ["", "", s]) : N;
+      if (m) return (s = t == _c ? normS(txtOf(c)) : sDom(c, 0)) ? [m, m, s] : ["", "", ""];
+      return t == "a" ? ((s = sDom(c, 0)) && (h = su(c.getAttribute?.("href") || "")) ? ["[", "](" + h + ")", s] : ["", "", s]) : N;
     },
-    serDom = (u, t = 1) => {
-      let k = ch(u), n = ln(k), o = "", i = 0, l = lastIdx(k, t);
+    sDom = (u, t = 1) => {
+      let k = ch(u), n = ln(k), o = "", i = 0, l = lIx(k, t);
       for (; i < n; i++) {
         let c = k[i], y = nt(c);
         if (y == 3) o += sTx(c);
@@ -368,14 +381,14 @@
           let a = tg(c), w = tagW(c);
           if (a == _b) { if (!t || i < l) o += _n; }
           else if (w) o += w[0] + w[2] + w[1];
-          else { let s = serDom(c, 0); if ((a == "div" || a == _p) && o) o += _n; o += s; }
+          else { let s = sDom(c, 0); if ((a == "div" || a == _p) && o) o += _n; o += s; }
         }
       }
       return o;
     },
-    domMap = (u, x, y) => {
+    dMap = (u, x, y) => {
       let a = 0, r = N, f = isN(x), w = (p, t) => {
-        let k = ch(p), n = ln(k), l = lastIdx(k, t), i = 0;
+        let k = ch(p), n = ln(k), l = lIx(k, t), i = 0;
         for (; i < n && !r; i++) {
           if (!f && p == x && i == y) { r = 1; return; }
           let c = k[i], z = nt(c);
@@ -396,7 +409,7 @@
               if (!t || i < l) a++;
               if (f && x <= a) { r = [p, i + 1]; return; }
             } else {
-              let v = tagW(c) || ["", "", f ? serDom(c, 0) : ""], o = ln(v[0]), m = ln(v[2]);
+              let v = tagW(c) || ["", "", f ? sDom(c, 0) : ""], o = ln(v[0]), m = ln(v[2]);
               if (f && x < a + o) { r = [p, i]; return; }
               a += o;
               if (!f) { w(c, 0); r || (a += ln(v[1])); }
@@ -413,7 +426,7 @@
       let k = ch(u), n = ln(k), l = k[n - 1];
       return !n || n == 1 && nt(l) == 1 && tg(l) == _b ? [u, 0] : nt(l) == 3 ? [l, ln(tx(l))] : [u, n];
     },
-    matchEnd = (u, n, s) => {
+    mEnd = (u, n, s) => {
       if (!s || hasAnc(u, n, _c)) return N;
       let c = cc(s, ln(s) - 1), m, k, d = 0, p = -1, b = -1;
       if (c == 42) {
@@ -439,7 +452,7 @@
       }
       return N;
     },
-    setRng = (s, a, b, c, e) => {
+    sRng = (s, a, b, c, e) => {
       let r = doc()?.createRange?.();
       if (s && r) { r.setStart(a, b); r.setEnd(c, e); s.removeAllRanges(); s.addRange(r); }
     },
@@ -447,28 +460,29 @@
       let d = doc(), [s, r] = getR(),
         sp = (n, h, a) => {
           let p = n.parentNode, e = h[1] == "a" ? mkA(d, h[3]) : ce(d, h[1]);
-          h[1] == "a" ? mdP(d, q, h[2], 0, ln(h[2]), e, 1, true) : ap(e, tn(d, h[2]));
+          h[1] == "a" ? mdP(d, q, h[2], 0, ln(h[2]), e, 1, !0) : ap(e, tn(d, h[2]));
           a && ins(p, tn(d, a), n);
           ins(p, e, n);
           return p;
         };
-      if (r && isIn(u, r.startContainer)) {
+      let n = sc(r), o;
+      if (n && isIn(u, n)) {
         if (!r.collapsed) return 0;
-        let n = r.startContainer, o = r.startOffset;
+        o = r.startOffset;
         if (nt(n) == 1 && o > 0 && nt(ch(n)[o - 1]) == 3) { n = ch(n)[o - 1]; o = ln(tx(n)); }
         if (nt(n) != 3) return 0;
         let a = tx(n);
         if (a != zws && ix(a, zws) >= 0) {
           let k = ln(sl(a, 0, o)) - ln(stripZ(sl(a, 0, o)));
-          a = stripZ(a); setTx(n, a); o = o > k ? o - k : 0; setRng(s, n, o, n, o);
+          a = stripZ(a); setTx(n, a); o = o > k ? o - k : 0; sRng(s, n, o, n, o);
         }
-        let a0 = a.replace(/\u00a0(?!$)/g, " ");
-        if (a0 != a) { a = a0; setTx(n, a); setRng(s, n, o, n, o); }
-        let b = sl(a, 0, o), e = sl(a, o), h = matchEnd(u, n, b);
+        let a0 = rep(a, /\u00a0(?!$)/g, " ");
+        if (a0 != a) { a = a0; setTx(n, a); sRng(s, n, o, n, o); }
+        let b = sl(a, 0, o), e = sl(a, o), h = mEnd(u, n, b);
         if (!h) return 0;
         let p = sp(n, h, sl(b, 0, h[0])), t = tn(d, e || zws);
         ins(p, t, n); rm(p, n);
-        setRng(s, t, e ? 0 : 1, t, e ? 0 : 1);
+        sRng(s, t, e ? 0 : 1, t, e ? 0 : 1);
         return 1;
       }
       if (s) return 0;
@@ -479,7 +493,7 @@
           let a = sTx(n), c = n;
           for (let k = 1; k <= ln(a); k++) {
             let y = cc(a, k - 1), h;
-            if ((y == 42 || y == 96 || y == 41) && (h = matchEnd(u, c, sl(a, 0, k)))) {
+            if ((y == 42 || y == 96 || y == 41) && (h = mEnd(u, c, sl(a, 0, k)))) {
               let e = sl(a, k), p = sp(c, h, sl(a, 0, h[0]));
               f = 1;
               if (e) { let t = tn(d, e); ins(p, t, c); rm(p, c); c = t; a = e; k = 0; }
@@ -496,19 +510,19 @@
 
       h: (a, b, ...c) => {
         (!isS(a) || !H.has(a)) && failD("tag:" + a);
-        let d = doc(), e = d.createElement(a), f = a == "iframe", g = "prop:", E = (u) => /^blob:/i.test(u);
+        let d = doc(), e = ce(d, a), f = a == "iframe", g = "prop:", E = (u) => rx(/^blob:/i, u);
         f && !E(su(b?.src, N, 0, 1)) && failD("iframe_src");
         if (b != N) {
           !isO(b) && fail("invalid_props");
           for (let [k, v] of ent(b)) {
-            if (/^on[a-z]+$/.test(k)) { !isF(v) && failD(g + k); on(e, sl(k, 2), v); }
+            if (rx(/^on[a-z]+$/, k)) { !isF(v) && failD(g + k); on(e, sl(k, 2), v); }
             else if (B.has(k)) e[k] = !!v;
             else if (k == "className" || k == "textContent") v != N && (e[k] = S(v));
             else if (k == "style") v != N && setSt(e, v, g);
             else if (k == "dataset") {
               if (v != N) {
                 !isO(v) && failD(g + k);
-                for (let [x, y] of ent(v)) y != N && (e.dataset ? (e.dataset[x] = S(y)) : sa(e, lc("data-" + x.replace(/[A-Z]/g, "-$&")), S(y)));
+                for (let [x, y] of ent(v)) y != N && (e.dataset ? (e.dataset[x] = S(y)) : sa(e, lc("data-" + rep(x, /[A-Z]/g, "-$&")), S(y)));
               }
             } else if (U.has(k)) {
               if (v != N) {
@@ -521,7 +535,7 @@
                 D.has(k) && (e[k] = M.has(k) ? +v : S(v));
                 k != "value" && sa(e, lc(k), S(v));
               }
-            } else if (/^(?:aria|data)-[a-z\d-]+$/.test(k)) v != N && sa(e, k, S(v));
+            } else if (rx(/^(?:aria|data)-[a-z\d-]+$/, k)) v != N && sa(e, k, S(v));
             else failD(g + k);
           }
         }
@@ -534,7 +548,7 @@
         if (b != N) {
           !isO(b) && failD("svg_attr");
           for (let [k, v] of ent(b)) {
-            (!/^[a-z][\w-]*$/i.test(k) || /^on|href/i.test(k)) && failD(g + k);
+            (!rx(/^[a-z][\w-]*$/i, k) || rx(/^on|href/i, k)) && failD(g + k);
             k == "style" ? (v != N && setSt(e, v, g)) : v != N && sa(e, k == "className" ? "class" : k, S(v));
           }
         }
@@ -547,25 +561,25 @@
       bindMdEditor: (c) => {
         let d = doc(), a = byId(c.textareaId, d), p = byId(c.previewId, d),
           g = c.stageEl || c.stageId && byId(c.stageId, d), t = c.modeTabIds || {},
-          w = ["write", "split", "preview"], m = c.initialMode || w[0], r = false,
+          w = ["write", "split", "preview"], m = c.initialMode || w[0], r = !1,
           E = () => { if (!a || !p) return; clr(p); ap(p, md(a.value, c.mdOpts)); },
           F = () => {
             if (m == w[0] || r) return;
-            r = true;
-            let u = () => { r = false; E(); };
-            R?.requestAnimationFrame ? R.requestAnimationFrame(u) : u();
+            r = !0;
+            let u = () => { r = !1; E(); }, rf = R?.requestAnimationFrame;
+            rf ? rf(u) : u();
           },
           G = (k) => { fmtTa(a, k) && (F(), c.onDirty?.()); },
           K = (k) => {
-            if (!w.includes(k)) return;
+            if (ix(w, k) < 0) return;
             m = k; sa(g, "data-md-mode", k);
             for (let u of w) { let e = t[u] && byId(t[u], d), q = u == k; e && (sa(e, "aria-selected", S(q)), e.classList?.toggle("active", q)); }
             k != w[0] && E();
             c.onModeChange?.(k);
           },
-          L = (o, f) => o && ent(o).map(([k, i]) => i && ba(i, () => f(k), "click", { lock: false }));
+          L = (o, f) => o && ent(o).map(([k, i]) => i && ba(i, () => f(k), _ck, { lock: !1 }));
         on(a, "input", () => { F(); c.onDirty?.(); });
-        on(a, "keydown", (e) => { let k = keyFmt(e); k && (pd(e), G(k)); });
+        on(a, _kd, (e) => { let k = keyFmt(e); k && (pd(e), G(k)); });
         on(a, "scroll", () => {
           if (m != w[1] || !p) return;
           let x = a.scrollHeight - a.clientHeight, y = p.scrollHeight - p.clientHeight;
@@ -580,10 +594,10 @@
         (!isO(c) || !isN(nt(c))) && fail("missing_container");
         let a = o.textarea || o.textareaId && byId(o.textareaId) || N, u = N,
           p = isS(o.placeholder) ? o.placeholder : "", r = !!o.readOnly, w = o.mdOpts,
-          X = w?.maxDepth >= 1 ? Math.min(w.maxDepth, 16) : 8,
-          maxR = o.maxRows > 0 ? Math.min(o.maxRows, 200) : 40,
+          X = w?.maxDepth >= 1 ? mn(w.maxDepth, 16) : 8,
+          maxR = o.maxRows > 0 ? mn(o.maxRows, 200) : 40,
           f = isF(o.onChange) ? [o.onChange] : [],
-          B = [], g = "", W = [], A = -1, V = N, L = 0, Q = [0, 0], q = false, S0 = N, C0 = false, h = MAAT.h,
+          B = [], g = "", W = [], A = -1, V = N, L = 0, Q = [0, 0], q = !1, S0 = N, C0 = !1, h = MAAT.h,
           T = () => a || u,
           M = (x) => sa(c, "data-maat-mode", x),
           K = (x, j = ln(B) - 1, i = 0) => x < i ? i : x > j ? j : x,
@@ -598,9 +612,8 @@
           mat = (i, w0) => { mat0(i); syncG(i, !w0); },
           eh = (z, b) => {
             let t = z?._ed, s;
-            if (!r && b.k == _p && t && t.style && isF(R?.getComputedStyle)) {
-              s = R.getComputedStyle(t);
-              if (s && (s.minHeight == "0px" || s.minHeight == "auto")) { t.style.minHeight = "24px"; t.style.margin = "0"; }
+            if (!r && b.k == _p && t && t.style && (s = gcs(t)) && (s.minHeight == "0px" || s.minHeight == "auto")) {
+              t.style.minHeight = "24px"; t.style.margin = "0";
             }
           },
           U = (b, k, m, v) => {
@@ -624,37 +637,38 @@
             if (S0 && S0 != e) { S0.removeAttribute?.(_dp); cl(S0, _ne, 0); S0 = N; }
             if (e) { sa(e, _dp, p); cl(e, _ne, 1); S0 = e; }
           },
-          inS = (e) => { let [s, z] = getR(); return z ? isIn(e, z.startContainer) : !s && V == e && isN(e.selectionStart); },
+          inS = (e) => { let [s, z] = getR(); return z ? isIn(e, sc(z)) : !s && V == e && isN(e.selectionStart); },
           gS = (e, b) => {
             if (!e) return [0, 0];
             if (b.k == _c) { let [, x, y] = sel(e); return [x, y]; }
-            let [s, z] = getR(), n = ln(b.v), a = z?.startContainer, d = z?.endContainer;
+            let [s, z] = getR(), n = ln(b.v), a = sc(z), d = z?.endContainer;
             if (z && isIn(e, a) && isIn(e, d)) {
-              let x = domMap(e, a, z.startOffset), y = z.collapsed ? x : domMap(e, d, z.endOffset);
+              let x = dMap(e, a, z.startOffset), y = z.collapsed ? x : dMap(e, d, z.endOffset);
               return x <= y ? [x, y] : [y, x];
             }
-            if (!s && isN(e.selectionStart) && isN(e.selectionEnd)) return [K(e.selectionStart, n), K(e.selectionEnd, n)];
+            let x = e.selectionStart, y = e.selectionEnd;
+            if (!s && isN(x) && isN(y)) return [K(x, n), K(y, n)];
             return [K(Q[0], n), K(Q[1], n)];
           },
           sS = (e, x, y) => {
-            let s = R?.getSelection?.();
+            let [s] = getR();
             if (s && doc()?.createRange) {
-              let [a, b] = domMap(e, x), [d, m] = x == y ? [a, b] : domMap(e, y);
-              setRng(s, a, b, d, m);
+              let [a, b] = dMap(e, x), [d, m] = x == y ? [a, b] : dMap(e, y);
+              sRng(s, a, b, d, m);
             } else { e.selectionStart = x; e.selectionEnd = y; }
           },
           nav = (i, e, t, k, v, x, y) =>
             k == "Escape" ? (pd(e), t.blur?.(), 1) :
-            k == "ArrowUp" && i && !sl(v, 0, x).includes(_n) ? (pd(e), Y(i - 1), 1) :
+            k == "ArrowUp" && i && ix(sl(v, 0, x), _n) < 0 ? (pd(e), Y(i - 1), 1) :
             k == "ArrowDown" && i < ln(B) - 1 && ix(v, _n, y) < 0 && (pd(e), Y(i + 1, 0), 1),
           C = (t) => {
             on(t, "input", () => q && E());
-            on(t, "keydown", (e) => { let k = q && keyFmt(e); k && (pd(e), F(k)); });
+            on(t, _kd, (e) => { let k = q && keyFmt(e); k && (pd(e), F(k)); });
           },
           J = (b, x) => (e) => { let i = ix(B, b); i >= 0 && x(i, e); },
           mkW = (b) => {
             let z = h("div");
-            on(z, "click", (e) => {
+            on(z, _ck, (e) => {
               let i = ix(W, z), t = z._ed;
               if (!r && !q && i >= 0 && t && e?.target != t && !isIn(t, e?.target)) Y(i);
             });
@@ -707,7 +721,7 @@
                 else if (k != _h && inS(t)) Q = gS(t, b);
                 A == i && (A = -1, V = N);
                 cl(z, _nf, 0);
-                if (k != _h && k != _c) cleanZ(t);
+                if (k != _h && k != _c) clZ(t);
               });
             z.className = _nb + " " + _nb + "-" + k + " md-prose";
             sa(z, "data-block-type", k);
@@ -718,7 +732,7 @@
                   let y = e.key || "";
                   if (nav(i, e, t, y, "", 0, 0)) return;
                   if (y == "Enter") return pd(e), i < ln(B) - 1 ? Y(i + 1, 0) : I(i + 1, mkB(1), 1);
-                  if (y == "Backspace" || y == "Delete") {
+                  if (y == _bs || y == "Delete") {
                     pd(e); D(i);
                     !ln(B) && I(0, mkB(0, _p, "", "", "", ""));
                     !i && B[0] && (B[0].g = "");
@@ -736,7 +750,7 @@
               }
               let sv = J(b, (i) => { let [, x, y] = sel(t); L = i; Q = [x, y]; });
               t = h("textarea", {
-                className: _nb + "-inp", rows: 1, spellcheck: false, value: b.v,
+                className: _nb + "-inp", rows: 1, spellcheck: !1, value: b.v,
                 onfocus: onF, onblur: onB, onkeyup: sv, onmouseup: sv,
                 oninput: J(b, (i) => { let [v, x, y] = sel(t); L = i; Q = [x, y]; b.v = v; b.r = N; v && mat(i, 1); O(t); E(); }),
                 onkeydown: J(b, (i, e) => {
@@ -744,7 +758,7 @@
                   L = i; Q = [x, j];
                   if (nav(i, e, t, y, v, x, j)) return;
                   if (y == "Enter") return (e.ctrlKey || e.metaKey) && (pd(e), I(i + 1, mkB(i == ln(B) - 1), 1));
-                  if (y == "Backspace" && !x && !j) return pd(e), R0(i);
+                  if (y == _bs && !x && !j) return pd(e), R0(i);
                 })
               });
               ap(z, h("span", { className: _nb + "-mark", "aria-hidden": "true" }, b.m || _c));
@@ -754,7 +768,7 @@
               sv = (i) => { L = i; inS(t) && (Q = gS(t, b)); },
               inp = (i) => {
                 if (C0) return;
-                let v = serDom(t), e, j, w0 = b.k != _p || b.v;
+                let v = sDom(t), e, j, w0 = b.k != _p || b.v;
                 if (!v && ln(ch(t))) { clr(t); sS(t, 0, 0); }
                 if (b.k == _p) {
                   if (v == _d) { U(b, _h, _d, ""); P(W[i], b); return I(i + 1, mkB(i == ln(B) - 1), 1); }
@@ -767,14 +781,14 @@
                   }
                 }
                 liveComp(t, X);
-                v = serDom(t);
+                v = sDom(t);
                 b.v = v; b.r = N; v ? mat(i, w0) : syncG(i);
                 H0(); sv(i); E();
               };
             t = h(tg0, r ? { className: _nb + "-ed" } : {
               className: _nb + "-ed",
-              oncompositionstart: () => { C0 = true; },
-              oncompositionend: J(b, (i) => { C0 = false; inp(i); }),
+              oncompositionstart: () => { C0 = !0; },
+              oncompositionend: J(b, (i) => { C0 = !1; inp(i); }),
               onfocus: onF, onblur: onB, onkeyup: J(b, sv), onmouseup: J(b, sv), oninput: J(b, inp),
               onkeydown: J(b, (i, e) => {
                 let y = e.key || "", j = keyFmt(e), m = b.k, n = ln(B) - 1, v = b.v, [x, s] = gS(t, b);
@@ -786,19 +800,19 @@
                   pd(e);
                   if (isL(m) && !v) return R0(i, i == n);
                   let a = sl(v, 0, x), d = sl(v, s), l = isL(m) ? m : _p,
-                    o = m == _u ? b.m : m == _o ? b.m.replace(/\d+/, (q) => Math.min(999, +q + 1)) : "";
+                    o = m == _u ? b.m : m == _o ? rep(b.m, /\d+/, (q) => mn(999, +q + 1)) : "";
                   b.v = a; b.r = N; (a || d) && mat0(i);
                   fillEd(t, a, X);
                   return I(i + 1, mkB(l == _p && !d && i == n, l, o, d, l == _p ? (a || m != _p ? _n + _n : _n) : _n), 1);
                 }
-                if (y == "Backspace") {
-                  let [q, r] = getR(), c = r?.startContainer;
+                if (y == _bs) {
+                  let [q, r] = getR(), c = sc(r);
                   if (r && q.isCollapsed && nt(c) == 3 && tx(c) == zws && r.startOffset == 1 && isIn(t, c)) {
                     let p = c.parentNode, k = ch(p), o = ix(k, c), v = o > 0 ? k[o - 1] : N;
                     if (v) {
                       let l = lastTx(v);
                       rm(p, c);
-                      if (l) { setRng(q, l, ln(tx(l)), l, ln(tx(l))); return; }
+                      if (l) { sRng(q, l, ln(tx(l)), l, ln(tx(l))); return; }
                     }
                   }
                   if (!x && !s) {
@@ -815,14 +829,14 @@
                 pd(e);
                 let x = e?.clipboardData?.getData?.("text/plain");
                 if (!isS(x)) return;
-                x = x.replace(/\r\n/g, _n);
+                x = rep(x, /\r\n/g, _n);
                 let [a, d] = gS(t, b), v = b.v, w0 = b.k != _p || v;
-                if (!x.includes(_n)) {
+                if (ix(x, _n) < 0) {
                   let s = sl(v, 0, a) + x + sl(v, d), o = a + ln(x);
                   b.v = s; b.r = N; s ? mat(i, w0) : syncG(i);
                   fillEd(t, s, X);
-                  b.v = serDom(t); H0();
-                  o = Math.min(o, ln(b.v));
+                  b.v = sDom(t); H0();
+                  o = mn(o, ln(b.v));
                   return Y(i, o, o, 1);
                 }
                 let m = parseN(serN({ k: b.k, m: b.m, v: sl(v, 0, a) }) + x + sl(v, d))[0].filter((n) => !n.q);
@@ -854,14 +868,14 @@
               s = k == "list" ? _u : k == "quote" ? _q : k, m = BK[s], j, e;
             x = K(x ?? n, n); y = K(y ?? n, n, x);
             if (k == _h) return b.k == _p && !b.v ? (U(b, _h, _d, ""), P(W[i], b), H0()) : I(++i, mkB(0, _h, _d)), I(i + 1, mkB(i == ln(B) - 1), 1);
-            if (m || k == "codeblock" || k == _c && sl(v, x, y).includes(_n))
+            if (m || k == "codeblock" || k == _c && ix(sl(v, x, y), _n) >= 0)
               return j = m ? s : _c, e = b.k == j && k != _c, U(b, e ? _p : j, e ? "" : m || ""), P(W[i], b), H0(), Y(i, x, y, 1);
             if (j = fmtMd(v, x, y, k)) {
               let o = b.k == _h, a = sl(v, 0, x), d = sl(v, y);
               U(b, o ? _p : b.k, o ? "" : b.m, a + j[0] + d);
               if (o) t = P(W[i], b);
               if (b.k == _c) t.value = b.v;
-              else if (k == "link") { clr(t); a && fillSeg(t, a, X); ap(t, tn(doc(), j[0])); d && fillSeg(t, d, X); }
+              else if (k == "link") { clr(t); a && fSeg(t, a, X); ap(t, tn(doc(), j[0])); d && fSeg(t, d, X); }
               else fillEd(t, b.v, X);
               H0(); Y(i, j[1], j[2], 1);
             }
@@ -869,16 +883,16 @@
           atY = (cy) => {
             if (q) { T()?.focus?.(); return; }
             if (r || !ln(B)) return;
-            let z = B[ln(B) - 1], wl = W[ln(W) - 1], br = (x) => isF(x?.getBoundingClientRect) ? x.getBoundingClientRect() : N, rl = br(wl);
+            let z = B[ln(B) - 1], wl = W[ln(W) - 1], br = (x) => x?.getBoundingClientRect?.(), rl = br(wl);
             if (!isN(cy) || !rl) {
               z && (z.k != _p || z.v) ? I(ln(B), mkB(1), 1) : Y(ln(B) - 1);
               return;
             }
-            let r0 = br(W[0]) || rl, cs = isF(R?.getComputedStyle) ? R.getComputedStyle : N,
-              pf = (x) => parseFloat(x) || 0, mb = cs ? pf(cs(wl)?.marginBottom) : 0,
-              es = cs && wl._ed ? cs(wl._ed) : N,
-              est = es ? Math.max(pf(es.lineHeight) + pf(es.paddingTop) + pf(es.paddingBottom), pf(es.minHeight)) : 0,
-              bh = Math.max(24, rl.height > 0 && rl.height <= 48 ? rl.height : est || 28),
+            let r0 = br(W[0]) || rl,
+              pf = (x) => parseFloat(x) || 0, mb = pf(gcs(wl)?.marginBottom),
+              es = wl._ed && gcs(wl._ed),
+              est = es ? mx(pf(es.lineHeight) + pf(es.paddingTop) + pf(es.paddingBottom), pf(es.minHeight)) : 0,
+              bh = mx(24, rl.height > 0 && rl.height <= 48 ? rl.height : est || 28),
               st = bh + mb,
               add = (n0) => {
                 for (let i = 0; i < n0; i++) {
@@ -887,7 +901,7 @@
                 }
               };
             if (ln(B) == 1 && B[0].k == _p && !B[0].v) {
-              let t = K(Math.floor((cy - r0.top) / st), maxR, 0);
+              let t = K((cy - r0.top) / st | 0, maxR, 0);
               t ? add(t) : Y(0);
               return;
             }
@@ -898,7 +912,7 @@
               return;
             }
             let nt0 = rl.bottom + mb,
-              ex = cy >= nt0 ? 1 + Math.floor((cy - nt0) / st) : (z && (z.k != _p || z.v) ? 1 : 0),
+              ex = cy >= nt0 ? 1 + ((cy - nt0) / st | 0) : (z && (z.k != _p || z.v) ? 1 : 0),
               an = K(ln(B) - 1 + ex, maxR, 0) - (ln(B) - 1);
             an > 0 ? add(an) : Y(ln(B) - 1);
           },
@@ -911,8 +925,8 @@
         cl(c, "maat-notion", 1);
         c.style && !c.style.cursor && (c.style.cursor = "text");
         M("notion");
-        a && (vis(a, false), C(a));
-        on(c, "click", (e) => {
+        a && (vis(a, !1), C(a));
+        on(c, _ck, (e) => {
           if (r || q || e?.target != c) return;
           atY(e.clientY);
         });
@@ -941,9 +955,9 @@
               A = -1; V = N; S0 = N;
               t = a || (u || (u = h("textarea", { className: _nb + "-inp maat-raw", placeholder: p, readOnly: r }), C(u), u));
               t.value = s;
-              a ? (vis(c, false), vis(a, true)) : (clr(c), W = [], ap(c, t));
+              a ? (vis(c, !1), vis(a, !0)) : (clr(c), W = [], ap(c, t));
               t.focus?.();
-            } else a && (vis(a, false), vis(c, true)), d(s);
+            } else a && (vis(a, !1), vis(c, !0)), d(s);
             return q;
           },
           isRawMode: () => q,
@@ -953,9 +967,9 @@
 
       modal: (i, o = {}) => {
         let d = doc(), e = byId(i, d), Q = "CLOSED", W = "EXPANDED", X = "MOBILE_SHEET", Y = "DOCKED";
-        d && eb != d && (eb = d, on(d, "keydown", (x) => {
+        d && eb != d && (eb = d, on(d, _kd, (x) => {
           let k = x.key == "Escape" && ms[ln(ms) - 1], u = k && k.getState();
-          u == W ? k.dock() : u && u != "MINIMIZED" && u != Q && k.close(false);
+          u == W ? k.dock() : u && u != "MINIMIZED" && u != Q && k.close(!1);
         }));
         !e && fail("missing_id:" + i);
         let m = o.mode == "dock", b = o.mobileBreakpoint ?? 640, p = o.backdropId && byId(o.backdropId, d), s = Q, f = N,
@@ -973,13 +987,13 @@
           Z = (x) => m && P(E() ? X : x),
           c = {
             open: (r) => P(E() && m ? X : r || (m ? Y : "OPEN")),
-            close: (r) => s == Q || (!r && o.onBeforeClose?.(false) === false ? false : (P(Q), true)),
+            close: (r) => s == Q || (!r && o.onBeforeClose?.(!1) === !1 ? !1 : (P(Q), !0)),
             minimize: () => m && !E() && P("MINIMIZED"),
             expand: () => Z(W),
             dock: () => Z(Y),
             getState: () => s
           };
-        on(p, "click", () => { let x = o.closeOnBackdrop; x !== false && (x == "shrink" && s == W ? c.dock() : c.close(false)); });
+        on(p, _ck, () => { let x = o.closeOnBackdrop; x !== !1 && (x == "shrink" && s == W ? c.dock() : c.close(!1)); });
         on(R, "resize", () => s != Q && m && (E() ? s != X && P(X) : s == X && P(Y)));
         on(R?.visualViewport, "resize", F);
         P(Q); return c;
@@ -987,39 +1001,70 @@
 
       bindAction: ba,
 
-      bindGroup: (s, f, v = "click") => {
+      bindGroup: (s, f, v = _ck) => {
         let d = doc(), g = (e) => { let m = e?.target?.closest?.(s); if (m) return f.call(m, e, m); };
         markB("__maat_bound_selectors", s);
-        on(d, v, g);
-        return () => d?.removeEventListener?.(v, g);
+        return on(d, v, g);
       },
 
       defineRoutes: (m) => isO(m) && ent(m).map(([k, v]) => { let [a, b] = spR(k); ct[a + " " + np(b)] = v; }),
 
       setSigner: (f) => { sg = isF(f) ? f : N; },
 
+      setTransport: (f) => { tr = isF(f) ? f : N; },
+
+      bridge: (o) => {
+        if (o === N) return cp = "", tr = N, sq = 0, hd = _hc, N;
+        o = o || {};
+        let l = R?.location, z = l?.hash || "", m = /(?:^#|&)cap=([^&]+)/.exec(z),
+          nv = o.native !== !1 && (o.handler || "BlindNative"),
+          bn = nv && R?.[nv], wk = nv && R?.webkit?.messageHandlers?.[nv],
+          fn = isF(bn?.invoke) ? (q) => bn.invoke(Js(q)) : isF(wk?.postMessage) ? (q) => wk.postMessage(q) : N,
+          md0 = "loopback";
+        m && R?.history?.replaceState?.(N, "", (l.pathname || "/") + (l.search || "") + rep(rep(z, m[0], ""), /^&/, "#"));
+        cp = okC(o.cap ?? m?.[1]); sq = 0; hd = o.header || _hc;
+        tr = isF(o.transport) ? (md0 = "custom", o.transport)
+          : fn ? (md0 = "native", fn)
+          : o.requireNative ? (md0 = "unavailable", () => ({ ok: !1, status: 503, error: "no_bridge" }))
+          : N;
+        return { cap: cp, header: hd, mode: md0, seq: () => sq, reset: () => MAAT.bridge(N) };
+      },
+
       api: async (r, o = {}) => {
         let [m, u] = spR(S(r || ""), o.method), p = np(u), c = ct[m + " " + p], e,
-          x = o.body, b = x != N, t = b ? (isS(x) ? x : JSON.stringify(x)) : "",
+          x = o.body, b = x != N, t = b ? (isS(x) ? x : Js(x)) : "",
           F = Object.assign,
-          E = (z, y, j = 0, v = N) => F({ ok: false, status: j, data: v, error: z }, y && { detail: y }),
-          h = F({}, isO(o.headers) && o.headers), G = encodeURIComponent, a = c?.auth;
+          E = (z, y, j = 0, v = N) => F({ ok: !1, status: j, data: v, error: z }, y && { detail: y }),
+          h = F({}, isO(o.headers) && o.headers), G = encodeURIComponent, a = c?.auth || o.auth,
+          k0 = "cap" in o ? okC(o.cap) : cp, k1 = "Content-Type", ok, st, d = N, er;
         if (c?.req && (e = cs(x, c.req, "body"))) return E("client_schema_error", e);
-        b && !h["Content-Type"] && !h["content-type"] && (h["Content-Type"] = "application/json");
-        isO(o.query) && (e = ent(o.query).flatMap(([k, v]) => v != N ? G(k) + "=" + G(S(v)) : []).join("&")) && (u += (u.includes("?") ? "&" : "?") + e);
+        b && !h[k1] && !h[lc(k1)] && (h[k1] = "application/json");
+        isO(o.query) && (e = ent(o.query).flatMap(([k, v]) => v != N ? G(k) + "=" + G(S(v)) : []).join("&")) && (u += (ix(u, "?") >= 0 ? "&" : "?") + e);
+        if ((a == "cap_token" || o.requireCap) && !k0) return E("missing_cap", N, 403);
+        k0 && (h[hd] = k0);
         if (o.sign || a == "mailbox_sig" || a == "admin_sig") {
           if (!sg) return E("missing_signer");
           let k = await sg(m, p, t, a || "mailbox_sig");
           isO(k) && F(h, k);
         }
-        let f = R?.fetch;
-        if (!isF(f)) return E("fetch_unavailable");
-        let g = await f(u, F({ method: m, headers: h }, b && m != "GET" && m != "HEAD" && { body: t }, o.signal && { signal: o.signal })),
-          s = await g.text(), d = N;
-        if (s) try { d = JSON.parse(s); } catch { d = s; }
-        return g.ok
-          ? (c?.res && (e = cs(d, c.res, "res")) ? E("response_schema_error", e, g.status, d) : { ok: true, status: g.status, data: d, error: N })
-          : E(isO(d) && d.error ? S(d.error) : "http_" + g.status, N, g.status, d);
+        if (isF(tr)) {
+          try {
+            let y = await tr({ cmd: o.cmd || rep(p, /^\/(api\/)?/, ""), method: m, path: p, seq: ++sq, cap: h[hd] || "", payload: b ? x : {} }, h);
+            isS(y) && (y = Jp(y));
+            if (!isO(y) || y.ok !== !!y.ok) return E("bad_bridge");
+            ok = y.ok; st = y.status || (ok ? 200 : 403); d = y.data ?? y; er = y.error;
+          } catch (z) { return E("bridge_error", S(z)); }
+        } else {
+          let f = R?.fetch;
+          if (!isF(f)) return E("fetch_unavailable");
+          let g = await f(u, F({ method: m, headers: h }, b && m != "GET" && m != "HEAD" && { body: t }, o.signal && { signal: o.signal })),
+            s = await g.text();
+          if (s) try { d = Jp(s); } catch { d = s; }
+          ok = g.ok; st = g.status;
+        }
+        return ok
+          ? (c?.res && (e = cs(d, c.res, "res")) ? E("response_schema_error", e, st, d) : { ok: !0, status: st, data: d, error: N })
+          : E(er || (isO(d) && d.error ? S(d.error) : (tr ? "bridge_" : "http_") + st), N, st, d);
       },
 
       _missingBindings: mb

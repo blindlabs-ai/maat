@@ -123,6 +123,85 @@ class TestMaatForgeAndRules(unittest.TestCase):
             rep_good = maat_check.check_app(good, rule_prefix="MAAT")
             self.assertEqual([f for f in rep_good["findings"] if f["rule"] == "MAAT-15"], [])
 
+    def test_maat_17_native_bridge_and_disclosure_counterfactual(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="maat17_") as td:
+            # 1. Compliant Desktop loopback HTML (#cap= + history.replaceState + X-Blind-Cap)
+            good_desk = Path(td) / "good_desk.html"
+            good_desk.write_text(
+                "<!doctype html><html><head></head><body><script>"
+                "var cap=(location.hash.match(/cap=([0-9a-f]+)/)||[])[1]||'';"
+                "if(location.hash){history.replaceState(null,'',location.pathname);}"
+                "function toggle(){return fetch('/api/toggle',{method:'POST',headers:{'X-Blind-Cap':cap}});}"
+                "</script></body></html>",
+                encoding="ascii",
+            )
+            rep_desk = maat_check.check_app(good_desk, rule_prefix="MAAT")
+            self.assertEqual([f for f in rep_desk["findings"] if f["rule"] == "MAAT-17"], [])
+
+            # 2. Compliant Mobile zero-port VPN HTML (cap + seq + Prominent Disclosure gate)
+            good_mob = Path(td) / "good_mob.html"
+            good_mob.write_text(
+                "<!doctype html><html><head></head><body>"
+                "<div id='prominent-disclosure'>BlindVPN collects zero logs.</div>"
+                "<script>"
+                "var seq=0,cap='0123456789abcdef0123456789abcdef';"
+                "function accept_disclosure(){return window.BlindNative.invoke(JSON.stringify({cmd:'accept_disclosure',seq:++seq,cap:cap}));}"
+                "function connectVpn(){return window.BlindNative.invoke(JSON.stringify({cmd:'connect',seq:++seq,cap:cap}));}"
+                "</script></body></html>",
+                encoding="ascii",
+            )
+            rep_mob = maat_check.check_app(good_mob, surface="vpn", rule_prefix="MAAT")
+            self.assertEqual([f for f in rep_mob["findings"] if f["rule"] == "MAAT-17"], [])
+
+            # 3. Counterfactual knockouts: EACH violation must trigger >= 1 MAAT-17 finding
+            knockouts = (
+                (
+                    "query_cap_leak.html",
+                    "app",
+                    "<!doctype html><html><body><script>"
+                    "var c=new URLSearchParams(location.search).get('cap');"
+                    "fetch('/api/status?cap='+c);"
+                    "</script></body></html>",
+                ),
+                (
+                    "unscrubbed_hash_cap.html",
+                    "app",
+                    "<!doctype html><html><body><script>"
+                    "var cap=location.hash.slice(5);"
+                    "fetch('/api/toggle',{method:'POST',headers:{'X-Blind-Cap':cap}});"
+                    "</script></body></html>",
+                ),
+                (
+                    "unauth_loopback_mutator.html",
+                    "app",
+                    "<!doctype html><html><body><script>"
+                    "fetch('http://127.0.0.1:10880/api/toggle',{method:'POST',body:'{}'});"
+                    "</script></body></html>",
+                ),
+                (
+                    "native_missing_cap_seq.html",
+                    "app",
+                    "<!doctype html><html><body><script>"
+                    "window.BlindNative.invoke(JSON.stringify({cmd:'toggle'}));"
+                    "</script></body></html>",
+                ),
+                (
+                    "missing_vpn_disclosure.html",
+                    "vpn",
+                    "<!doctype html><html><body><script>"
+                    "var seq=0,cap='0123456789abcdef0123456789abcdef';"
+                    "function connectVpn(){return window.BlindNative.invoke(JSON.stringify({cmd:'connect',seq:++seq,cap:cap}));}"
+                    "</script></body></html>",
+                ),
+            )
+            for fname, surf, html in knockouts:
+                p = Path(td) / fname
+                p.write_text(html, encoding="ascii")
+                rep = maat_check.check_app(p, surface=surf, rule_prefix="MAAT")
+                m17 = [f for f in rep["findings"] if f["rule"] == "MAAT-17"]
+                self.assertNotEqual(len(m17), 0, f"Knockout {fname} failed to trigger MAAT-17: {rep['findings']}")
+                self.assertTrue(all(f.get("suggested_fix") for f in m17))
+
     def test_template_literal_with_regex_containing_backtick(self) -> None:
         src = "const s = `a ${x.replace(/`/g, '\\\\`')} b`; function ok() { return s; }"
         toks = build_maat.tokenize_js(src)

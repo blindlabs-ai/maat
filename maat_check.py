@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Maat Static Validator (MAAT-01 .. MAAT-16).
+Maat Static Validator (MAAT-01 .. MAAT-17).
 
 Zero external dependencies (Python 3 stdlib + sibling build_maat.py only).
 Never executes target server/UI Python modules; uses ast.parse() and HTMLParser exclusively.
@@ -2235,6 +2235,102 @@ def _check_maat_15(
 
 
 
+_MAAT17_QUERY_CAP_RE = re.compile(
+    r"(?:[?&](?:blind_)?cap=|searchParams\.get\s*\(\s*['\"](?:blind_)?cap['\"]|location\.search[^;\n]{0,80}\b(?:blind_)?cap\b)",
+    re.IGNORECASE,
+)
+_MAAT17_HASH_CAP_RE = re.compile(r"location\.hash", re.IGNORECASE)
+_MAAT17_CAP_IDENT_RE = re.compile(r"(?:#cap=|['\"]cap['\"]|\bcap\b)", re.IGNORECASE)
+_MAAT17_SCRUB_RE = re.compile(r"(?:history\.replaceState|Maat\.bridge)", re.IGNORECASE)
+_MAAT17_LOOPBACK_MUT_RE = re.compile(
+    r"fetch\s*\([^)]*(?:127\.0\.0\.1|localhost|/api/(?:toggle|connect|disconnect|route|exit))",
+    re.IGNORECASE,
+)
+_MAAT17_MUT_VERB_RE = re.compile(r"(?:['\"](?:POST|PUT|DELETE)['\"]|/api/(?:toggle|connect|disconnect))", re.IGNORECASE)
+_MAAT17_CAP_AUTH_RE = re.compile(r"(?:x-blind-cap|x-cap-token|Maat\.bridge|cap_token|requireCap)", re.IGNORECASE)
+_MAAT17_NATIVE_CALL_RE = re.compile(
+    r"(?:BlindNative\.invoke|webkit\.messageHandlers(?:\.[A-Za-z0-9_]+|\[[^\]]+\])\.postMessage)",
+    re.IGNORECASE,
+)
+_MAAT17_NATIVE_CAP_RE = re.compile(r"(?:['\"]cap['\"]\s*:|\bcap\s*[,}:]|Maat\.bridge)", re.IGNORECASE)
+_MAAT17_NATIVE_SEQ_RE = re.compile(r"(?:['\"]seq['\"]\s*:|\bseq\s*[,}:]|Maat\.bridge)", re.IGNORECASE)
+_MAAT17_VPN_CTRL_RE = re.compile(r"(?:vpn|tunnel|VpnService|NEPacketTunnel)", re.IGNORECASE)
+_MAAT17_VPN_ACTION_RE = re.compile(r"(?:connect|toggle|disconnect|startTunnel|BlindVpn)", re.IGNORECASE)
+_MAAT17_DISCLOSURE_RE = re.compile(
+    r"(?:prominent[-_\s]?disclosure|accept[_-]?disclosure|disclosure[_-]?accepted|disclosure[_-]?(?:modal|consent|sheet|gate)|vpn[-_\s]?disclosure)",
+    re.IGNORECASE,
+)
+
+
+def _check_maat_17(
+    html: str,
+    tokenized_scripts: List[Tuple[Dict[str, Any], List[Tuple[str, str, bool]]]],
+    surface: str,
+    findings: List[Dict[str, str]],
+) -> None:
+    """MAAT-17 (NATIVE-BRIDGE-AND-CAPABILITY-SECURITY): Audit query-string cap leaks, unauth bridge mutators, and VPN Prominent Disclosure."""
+    all_bodies = [sc.get("body", "") for sc, _ in tokenized_scripts]
+    joined_js = "\n".join(all_bodies)
+    combined = html + "\n" + joined_js
+
+    # 1. Query-string capability token leak (?cap= / &cap= / searchParams.get("cap"))
+    m_qcap = _MAAT17_QUERY_CAP_RE.search(combined)
+    if m_qcap:
+        _adding_finding(
+            findings,
+            "MAAT-17",
+            f"Capability token leaked via URL query string ({m_qcap.group(0)[:48]!r}); query parameters leak to Referer and browser history",
+            suggested_fix="Pass session capability only in URL fragment (#cap=<hex>) and scrub immediately via Maat.bridge() or history.replaceState().",
+        )
+
+    # 2. Reading #cap= from location.hash without Frame-1 history.replaceState / Maat.bridge scrub
+    if _MAAT17_HASH_CAP_RE.search(joined_js) and _MAAT17_CAP_IDENT_RE.search(joined_js) and not _MAAT17_SCRUB_RE.search(joined_js):
+        _adding_finding(
+            findings,
+            "MAAT-17",
+            "URL fragment #cap read from location.hash without history.replaceState() or Maat.bridge() scrub",
+            suggested_fix="Call Maat.bridge() or window.history.replaceState(null, '', location.pathname) on Frame 1 immediately after reading #cap.",
+        )
+
+    has_cap_auth = bool(_MAAT17_CAP_AUTH_RE.search(joined_js))
+    has_native_bridge = bool(_MAAT17_NATIVE_CALL_RE.search(joined_js) or re.search(r"\bBlindNative\b", joined_js))
+
+    # 3. Unauthenticated loopback or native bridge mutators
+    for sc, _ in tokenized_scripts:
+        idx_lbl = sc.get("label") or f"script[{sc['index']}]@L{sc['line']}"
+        body = sc.get("body", "")
+        if _MAAT17_LOOPBACK_MUT_RE.search(body) and _MAAT17_MUT_VERB_RE.search(body) and not has_cap_auth:
+            _adding_finding(
+                findings,
+                "MAAT-17",
+                f"{idx_lbl}: unauthenticated loopback/bridge mutation via fetch() without X-Blind-Cap or Maat.bridge() capability auth",
+                suggested_fix="Route loopback mutations through Maat.bridge() + Maat.api(..., { auth: 'cap_token' }) or attach X-Blind-Cap header.",
+            )
+        if _MAAT17_NATIVE_CALL_RE.search(body):
+            has_n_cap = bool(_MAAT17_NATIVE_CAP_RE.search(body))
+            has_n_seq = bool(_MAAT17_NATIVE_SEQ_RE.search(body))
+            if not (has_n_cap and has_n_seq):
+                missing = "cap and seq" if not has_n_cap and not has_n_seq else ("cap" if not has_n_cap else "seq")
+                _adding_finding(
+                    findings,
+                    "MAAT-17",
+                    f"{idx_lbl}: native bridge call missing capability/anti-replay field(s): {missing}",
+                    suggested_fix="Dispatch native bridge calls through Maat.bridge({ requireNative: true }) so every envelope carries cap + monotonic seq.",
+                )
+
+    # 4. Prominent Disclosure consent latch on native VPN bridge surfaces
+    is_vpn_native_surface = (surface == "vpn") or (
+        has_native_bridge and bool(_MAAT17_VPN_CTRL_RE.search(combined)) and bool(_MAAT17_VPN_ACTION_RE.search(combined))
+    )
+    if is_vpn_native_surface and not _MAAT17_DISCLOSURE_RE.search(combined):
+        _adding_finding(
+            findings,
+            "MAAT-17",
+            "Native VPN bridge surface missing Prominent Disclosure consent gate before tunnel activation",
+            suggested_fix="Add an explicit Prominent Disclosure consent modal/latch (e.g. accept_disclosure / prominent-disclosure) gated before tunnel connect.",
+        )
+
+
 def run_self_audit(root_dir: Optional[Path] = None) -> Dict[str, Any]:
     """MAAT-16 (SELF-IMMUNE-AUDIT): Audit Maat runtime, kit, linter, tokens, checker, and forge templates."""
     root = (root_dir or _HERE).resolve()
@@ -2468,6 +2564,7 @@ def check_app(
     _check_maat_13(combined_texts, findings)
     _check_maat_14(dom, css_chunks, findings)
     _check_maat_15(dom, css_chunks, tokenized_scripts, findings)
+    _check_maat_17(html, tokenized_scripts, surface, findings)
 
     by_rule: Dict[str, int] = {}
     for f in findings:
@@ -2487,14 +2584,14 @@ def check_app(
 
 
 def main(argv: Optional[List[str]] = None, default_rule_prefix: str = "MAAT") -> int:
-    parser = argparse.ArgumentParser(description="Maat static validator (MAAT-01..MAAT-16)")
+    parser = argparse.ArgumentParser(description="Maat static validator (MAAT-01..MAAT-17)")
     parser.add_argument("--self", dest="self_audit", action="store_true", help="Run MAAT-16 self-immune audit on Maat itself")
     parser.add_argument("--ui", default=None, help="Path to UI .py or .html file")
     parser.add_argument("--server", default=None, help="Optional path to server .py file for route/header parity")
     parser.add_argument(
         "--surface",
         default="app",
-        choices=["app", "workspace", "studio", "openapi", "mail", "sign", "social", "finance", "developers", "live", "call"],
+        choices=["app", "workspace", "studio", "openapi", "mail", "sign", "social", "finance", "developers", "live", "call", "vpn"],
         help="Target app surface (default: app)",
     )
     parser.add_argument("--html-var", default=None, help="Python variable holding HTML (default: INDEX_HTML then APP_HTML)")
