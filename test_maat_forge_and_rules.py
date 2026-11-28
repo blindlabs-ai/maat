@@ -261,6 +261,52 @@ class TestMaatForgeAndRules(unittest.TestCase):
         )
         self.assertEqual(proc.returncode, 0, f"Node alias check failed: {proc.stderr}")
 
+    def test_maat_18_apca_legibility_reduced_motion_and_mirror_advisory_brake(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="maat18_") as td:
+            # 1. Counterfactual: unreadable grey-on-obsidian + unguarded @keyframes triggers MAAT-18
+            bad = Path(td) / "bad_m18.html"
+            bad.write_text(
+                "<!doctype html><html><head><style>"
+                "@keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }"
+                ".ghost { color: #2b3242; background-color: #090b10; font-size: 13px; }"
+                "</style></head><body><p class='ghost'>Hard to read</p></body></html>",
+                encoding="ascii",
+            )
+            rep_bad = maat_check.check_app(bad)
+            m18_bad = [f for f in rep_bad["findings"] if f["rule"] == "MAAT-18"]
+            self.assertGreaterEqual(len(m18_bad), 2, f"Expected >= 2 MAAT-18 findings: {rep_bad['findings']}")
+            self.assertTrue(all(f.get("suggested_fix") for f in m18_bad))
+
+            # 2. Compliant: crisp APCA contrast + prefers-reduced-motion guard -> 0 MAAT-18 findings
+            good = Path(td) / "good_m18.html"
+            good.write_text(
+                "<!doctype html><html><head><style>"
+                "@keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }"
+                ".crisp { color: #f1f5f9; background-color: #090b10; font-size: 14px; }"
+                "@media (prefers-reduced-motion: reduce) { * { animation: none !important; } }"
+                "</style></head><body><p class='crisp'>Readable obsidian</p></body></html>",
+                encoding="ascii",
+            )
+            rep_good = maat_check.check_app(good)
+            m18_good = [f for f in rep_good["findings"] if f["rule"] == "MAAT-18"]
+            self.assertEqual(m18_good, [], f"Expected 0 MAAT-18 findings: {m18_good}")
+            self.assertNotEqual(len(m18_bad), len(m18_good))
+
+            # 3. Anti-Strathern Safety Brake: maat_mirror.py ALWAYS exits 0 even on bad HTML
+            proc = subprocess.run(
+                [sys.executable, str(HERE / "maat_mirror.py"), "--ui", str(bad), "--json"],
+                cwd=str(HERE),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, f"maat_mirror must never block CI: {proc.stderr}")
+            mirror_rep = json.loads(proc.stdout)
+            self.assertTrue(mirror_rep["advisory_only"])
+            self.assertFalse(mirror_rep["reduced_motion_guarded"])
+            self.assertIsNotNone(mirror_rep["apca_min_lc"])
+            self.assertLess(mirror_rep["apca_min_lc"], 60.0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -66,8 +66,14 @@ class TestMaatNativeGen(unittest.TestCase):
                 "native/state_atom.h",
                 "native/cockpit_sdf.glsl",
                 "native/cockpit_sdf.wgsl",
+                "native/CockpitAccessibilityHelper.kt",
             }
             self.assertEqual(set(rep_a["files"].keys()), expected_files)
+
+            a11y_kt = (out_a / "native/CockpitAccessibilityHelper.kt").read_text("ascii")
+            self.assertIn("ExploreByTouchHelper", a11y_kt)
+            self.assertIn("Prominent Disclosure", a11y_kt)
+            self.assertIn("NODE_ORB", a11y_kt)
 
             # Verify shader byte ceilings, pure 7-bit ASCII, zero dot-clamp, zero backdrop-filter
             for rel in ("native/cockpit_sdf.glsl", "native/cockpit_sdf.wgsl"):

@@ -2331,6 +2331,86 @@ def _check_maat_17(
         )
 
 
+_HEX_COLOR_RE = re.compile(r"#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})\b")
+_KEYFRAMES_RE = re.compile(r"@keyframes\b", re.IGNORECASE)
+_REDUCED_MOTION_RE = re.compile(r"prefers-reduced-motion\s*:\s*reduce", re.IGNORECASE)
+_PX_SIZE_RE = re.compile(r"([0-9]+(?:\.[0-9]+)?)\s*px\b", re.IGNORECASE)
+
+
+def _parse_hex_rgb(val: str) -> Optional[Tuple[int, int, int]]:
+    m = _HEX_COLOR_RE.search(val or "")
+    if not m:
+        return None
+    h = m.group(1)
+    if len(h) == 3:
+        return (int(h[0] * 2, 16), int(h[1] * 2, 16), int(h[2] * 2, 16))
+    return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
+
+
+def apca_lc(fg_rgb: Tuple[int, int, int], bg_rgb: Tuple[int, int, int]) -> float:
+    """Compute APCA-W3 perceptual lightness contrast L^c in [-108, 106]."""
+    def _lum(rgb: Tuple[int, int, int]) -> float:
+        r, g, b = (c / 255.0 for c in rgb)
+        y = 0.2126729 * (r ** 2.4) + 0.7151522 * (g ** 2.4) + 0.0721750 * (b ** 2.4)
+        return y if y >= 0.022 else y + ((0.022 - y) ** 1.414)
+
+    yt = _lum(fg_rgb)
+    yb = _lum(bg_rgb)
+    if abs(yb - yt) < 0.0005:
+        return 0.0
+    if yb > yt:
+        sapc = ((yb ** 0.56) - (yt ** 0.57)) * 1.14
+        return 0.0 if sapc < 0.1 else (sapc - 0.027) * 100.0
+    sapc = ((yb ** 0.65) - (yt ** 0.62)) * 1.14
+    return 0.0 if sapc > -0.1 else (sapc + 0.027) * 100.0
+
+
+def _check_maat_18(
+    css_chunks: Sequence[str],
+    findings: List[Dict[str, str]],
+) -> None:
+    """MAAT-18 (LEGIBILITY-AND-MOTION-SAFETY): APCA L^c legibility floor & prefers-reduced-motion guard."""
+    if not css_chunks:
+        return
+    combined_css = "\n".join(css_chunks)
+    if _KEYFRAMES_RE.search(combined_css) and not _REDUCED_MOTION_RE.search(combined_css):
+        _adding_finding(
+            findings,
+            "MAAT-18",
+            "CSS declares @keyframes animation without @media (prefers-reduced-motion: reduce) guard",
+            suggested_fix="Add @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }.",
+        )
+
+    all_rules: List[Tuple[str, str, Dict[str, str]]] = []
+    for chunk in css_chunks:
+        all_rules.extend(_parse_css_rules(_strip_css_comments(chunk)))
+
+    for _, sel, decls in all_rules:
+        if any(tok in sel for tok in (":disabled", "[disabled]", "[aria-busy")):
+            continue
+        fg_raw = decls.get("color", "").strip()
+        bg_raw = (decls.get("background-color") or decls.get("background") or "").strip()
+        if not fg_raw or not bg_raw:
+            continue
+        if "gradient" in bg_raw.lower() or "var(" in fg_raw.lower() or "var(" in bg_raw.lower():
+            continue
+        fg_rgb = _parse_hex_rgb(fg_raw)
+        bg_rgb = _parse_hex_rgb(bg_raw)
+        if fg_rgb is None or bg_rgb is None:
+            continue
+        fsize_m = _PX_SIZE_RE.search(decls.get("font-size", ""))
+        fsize = float(fsize_m.group(1)) if fsize_m else 14.0
+        min_lc = 45.0 if fsize >= 18.0 else 60.0
+        lc = abs(apca_lc(fg_rgb, bg_rgb))
+        if lc < min_lc:
+            _adding_finding(
+                findings,
+                "MAAT-18",
+                f"Selector '{sel}' fails APCA legibility floor: |L^c|={lc:.1f} < {min_lc:.0f} ({fg_raw} on {bg_raw})",
+                suggested_fix=f"Increase perceptual contrast on '{sel}' so APCA |L^c| >= {min_lc:.0f} (e.g. #f1f5f9 on obsidian #090b10).",
+            )
+
+
 def run_self_audit(root_dir: Optional[Path] = None) -> Dict[str, Any]:
     """MAAT-16 (SELF-IMMUNE-AUDIT): Audit Maat runtime, kit, linter, tokens, checker, and forge templates."""
     root = (root_dir or _HERE).resolve()
@@ -2565,6 +2645,7 @@ def check_app(
     _check_maat_14(dom, css_chunks, findings)
     _check_maat_15(dom, css_chunks, tokenized_scripts, findings)
     _check_maat_17(html, tokenized_scripts, surface, findings)
+    _check_maat_18(css_chunks, findings)
 
     by_rule: Dict[str, int] = {}
     for f in findings:
