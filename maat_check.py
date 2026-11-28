@@ -276,6 +276,16 @@ def extract_html_from_ui(ui_path: Path, html_var: Optional[str] = None) -> Tuple
         return ui_path.read_text("utf-8", errors="replace"), None
 
     src = ui_path.read_text("utf-8", errors="replace")
+    if ui_path.suffix.lower() == ".rs":
+        var_pat = re.escape(html_var) if html_var else r"[A-Z0-9_]*HTML[A-Z0-9_]*"
+        rs_m = re.search(
+            r'\bconst\s+' + var_pat + r'\s*:\s*&(?:\'static\s+)?str\s*=\s*r(#*)"([\s\S]*?)"\1\s*;',
+            src,
+        )
+        if rs_m:
+            return rs_m.group(2), None
+        return None, f"Could not statically resolve Rust HTML const ({html_var or '*HTML*'}) in {ui_path}"
+
     try:
         tree = ast.parse(src, filename=str(ui_path))
     except SyntaxError as exc:
@@ -2560,28 +2570,58 @@ def check_app(
     dom.feed(html)
     dom.close()
 
-    # Load local non-vendor <script src="./..."> files so strict-CSP single-bundle apps are fully audited.
+    # Load local non-vendor <script src="./..."> files and recursively follow
+    # static local ES module imports (import ... from "./...") so multi-module
+    # strict-CSP apps are fully audited across MAAT-01..MAAT-18.
     base_dir = ui_path.resolve().parent
     local_js_paths: List[Path] = []
-    next_idx = len(scripts)
-    for src_ref in dom.local_script_srcs:
-        clean_ref = src_ref.split("?", 1)[0].split("#", 1)[0]
+    local_js_seen: set = set()
+    js_queue: List[Tuple[Path, str]] = []
+    es_import_re = re.compile(
+        r"""\b(?:import|export)\s+(?:type\s+)?(?:[\s\S]{0,600}?\bfrom\s*)?["'](\.[^"']+\.(?:m?js))["']"""
+    )
+
+    def _enqueue_js(parent_dir: Path, raw_ref: str) -> None:
+        clean_ref = raw_ref.split("?", 1)[0].split("#", 1)[0]
         if Path(clean_ref).name.lower() in _VENDOR_JS_BASENAMES:
-            continue
-        js_p = (base_dir / clean_ref.lstrip("/")).resolve() if not clean_ref.startswith("./") else (base_dir / clean_ref).resolve()
-        if not js_p.is_file():
-            js_p = (base_dir / clean_ref).resolve()
-        if js_p.is_file() and js_p not in local_js_paths:
-            local_js_paths.append(js_p)
-            scripts.append({
-                "index": next_idx,
-                "attrs": f'src="{src_ref}"',
-                "body": js_p.read_text("utf-8", errors="replace"),
-                "line": 1,
-                "is_js": True,
-                "label": js_p.name,
-            })
-            next_idx += 1
+            return
+        if clean_ref.startswith("./") or clean_ref.startswith("../"):
+            cand = (parent_dir / clean_ref).resolve()
+        else:
+            cand = (parent_dir / clean_ref.lstrip("/")).resolve()
+            if not cand.is_file():
+                cand = (parent_dir / clean_ref).resolve()
+        if not cand.is_file():
+            return
+        try:
+            cand.relative_to(base_dir)
+        except ValueError:
+            return
+        if cand not in local_js_seen and len(local_js_seen) < 64:
+            local_js_seen.add(cand)
+            js_queue.append((cand, raw_ref))
+
+    for src_ref in dom.local_script_srcs:
+        _enqueue_js(base_dir, src_ref)
+
+    next_idx = len(scripts)
+    q_idx = 0
+    while q_idx < len(js_queue):
+        js_p, src_ref = js_queue[q_idx]
+        q_idx += 1
+        js_body = js_p.read_text("utf-8", errors="replace")
+        local_js_paths.append(js_p)
+        scripts.append({
+            "index": next_idx,
+            "attrs": f'src="{src_ref}"',
+            "body": js_body,
+            "line": 1,
+            "is_js": True,
+            "label": js_p.name,
+        })
+        next_idx += 1
+        for imp_m in es_import_re.finditer(js_body):
+            _enqueue_js(js_p.parent, imp_m.group(1))
 
     tokenized_scripts: List[Tuple[Dict[str, Any], List[Tuple[str, str, bool]]]] = []
     for sc in scripts:

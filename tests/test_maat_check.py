@@ -478,6 +478,53 @@ class TestMaatCheckCounterfactuals(unittest.TestCase):
         rep_b = mc.check_app(ui_b, srv_b, "developers")
         self.assertIn("MAAT-05", self._rules(rep_b))
 
+    def test_es_module_relative_imports_audited(self) -> None:
+        mod_dir = self.tmp / "esmod_app"
+        mod_dir.mkdir(parents=True, exist_ok=True)
+        html_p = mod_dir / "index.html"
+        main_js = mod_dir / "app.js"
+        child_js = mod_dir / "child_ui.js"
+        html_p.write_text(
+            "<!doctype html><html><head><title>App</title></head>"
+            '<body><button type="button" id="btnChildAction">Go</button>'
+            '<script type="module" src="app.js"></script></body></html>\n',
+            "utf-8",
+        )
+        main_js.write_text('import { initChild } from "./child_ui.js";\ninitChild();\n', "utf-8")
+        child_js.write_text(
+            'export function initChild() {\n'
+            '  const b = document.getElementById("btnChildAction");\n'
+            '  if (b) b.addEventListener("click", () => {});\n'
+            '}\n',
+            "utf-8",
+        )
+        rep_ok = mc.check_app(html_p, None, "app")
+        self.assertNotIn("MAAT-04", self._rules(rep_ok), rep_ok["findings"])
+        self.assertTrue(rep_ok["ok"], rep_ok["findings"])
+
+        # XSS inside an imported ES module must also be caught by MAAT-01
+        child_js.write_text(
+            'export function initChild() {\n'
+            '  const b = document.getElementById("btnChildAction");\n'
+            '  if (b) { b.innerHTML = "<b>x</b>"; b.addEventListener("click", () => {}); }\n'
+            '}\n',
+            "utf-8",
+        )
+        rep_bad = mc.check_app(html_p, None, "app")
+        self.assertIn("MAAT-01", self._rules(rep_bad), rep_bad["findings"])
+
+    def test_rust_embedded_html_extraction(self) -> None:
+        rs_p = self.tmp / "desktop_ui.rs"
+        rs_p.write_text(
+            'pub const DESKTOP_HTML: &str = r#"<!doctype html><html><head><title>App</title></head>'
+            '<body><button type="button" id="btnGo">Go</button>'
+            '<script>document.getElementById("btnGo").addEventListener("click", () => {});</script>'
+            '</body></html>"#;\n',
+            "utf-8",
+        )
+        rep = mc.check_app(rs_p, None, "app")
+        self.assertTrue(rep["ok"], rep["findings"])
+
     def test_real_apps_zero_false_positives_when_present(self) -> None:
         apps_root_env = os.environ.get("MAAT_APPS_DIR", "").strip()
         if not apps_root_env:
