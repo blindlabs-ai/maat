@@ -7,7 +7,7 @@ from pathlib import Path
 import shutil
 import unittest
 
-MAAT_DIR = Path(__file__).resolve().parent
+MAAT_DIR = Path(__file__).resolve().parents[1]
 MIN_PATH = MAAT_DIR / "maat.min.js"
 
 _STYLED_HTML = """<!doctype html>

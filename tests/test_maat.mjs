@@ -12,7 +12,7 @@ import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const __dirname = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SRC_PATH = path.join(__dirname, "maat.js");
 const MIN_PATH = path.join(__dirname, "maat.min.js");
 

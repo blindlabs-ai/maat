@@ -11,7 +11,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-_HERE = Path(__file__).resolve().parent
+_HERE = Path(__file__).resolve().parents[1]
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
@@ -95,7 +95,7 @@ class TestMaatNativeGen(unittest.TestCase):
             self.assertIn("default-src 'none'", idx_html)
 
             # Verify ASCII + zero dot-clamp on source files and all generated outputs
-            for p in (_HERE / "maat_native_gen.py", IR_PATH, _HERE / "test_maat_native_gen.py"):
+            for p in (_HERE / "maat_native_gen.py", IR_PATH, _HERE / "tests" / "test_maat_native_gen.py"):
                 raw = p.read_bytes()
                 self.assertEqual(sum(1 for b in raw if b > 0x7F), 0, f"non-ASCII in {p.name}")
                 self.assertNotIn("." + "clamp(", raw.decode("ascii"))

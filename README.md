@@ -1,31 +1,32 @@
 # Maat
 
-Standalone zero-dependency, Feather-of-Truth web substrate named for the Egyptian goddess of truth, balance, and order: `28 KB` (`27,729` bytes minified) Safe-DOM and linear-time Safe-Markdown ES2020 browser runtime, `16 KB` (`16,347` bytes minified) standardized component kit & intrinsics (`bindTactileList`, `pillSelect`, `paramField`, `railCard`, `stepTracker`, `mountSafe`), `8 KB` (`8,109` bytes minified) DOM/SVG layout & overlap linter, `4 KB` (`4,092` bytes) obsidian design token stylesheet (`--maat-*`, `.maat-*`, `.mk-*`), deterministic minifier, self-immune static validator (`MAAT-01..MAAT-16`), and single-bundle app synthesizer (`maat_forge.py`) by [Blind Labs](https://blindlabs.ai).
+Standalone zero-dependency, Feather-of-Truth UI & verification substrate named for the Egyptian goddess of truth, balance, and order: `28 KB` (`28,436` bytes minified) Safe-DOM, linear-time Safe-Markdown, and unified Web/Desktop/Mobile capability bridge (`Maat.bridge` / `Maat.setTransport`), `16 KB` (`16,347` bytes minified) component kit & intrinsics (`bindTactileList`, `pillSelect`, `paramField`, `railCard`, `stepTracker`, `mountSafe`), `8 KB` (`8,109` bytes minified) DOM/SVG layout & overlap linter, `4 KB` (`4,092` bytes) obsidian design token stylesheet (`--maat-*`, `.maat-*`, `.mk-*`), deterministic minifier (`build_maat.py`), self-immune static validator (`MAAT-01..MAAT-18`), non-blocking perceptual harmony mirror (`maat_mirror.py`), single-bundle app synthesizer (`maat_forge.py`), and dual Web/GPU-SDF `Maat-IR` compiler (`maat_native_gen.py`) by [Blind Labs](https://blindlabs.ai).
 
 | Property | Specification |
 | :--- | :--- |
 | **Website** | https://blindlabs.ai |
 | **Repository** | https://github.com/blindlabs-ai/maat |
-| **Core Bundle** | `27,729` bytes (`maat.min.js`, verified `< 28 KB` hard budget) |
-| **Component Kit** | `16,347` bytes (`maat-kit.min.js`, verified `<= 16 KB` hard budget) |
-| **Layout Linter** | `8,109` bytes (`maat-layout-lint.min.js`, verified `<= 8 KB` hard budget) |
-| **Design Tokens** | `4,092` bytes (`maat-tokens.css`, verified `<= 4 KB` hard budget) |
+| **Core Bundle** | `28,436` bytes (`maat.min.js`, verified `< 28 KB` / `28,672 B` hard budget) |
+| **Component Kit** | `16,347` bytes (`maat-kit.min.js`, verified `<= 16 KB` / `16,384 B` hard budget) |
+| **Layout Linter** | `8,109` bytes (`maat-layout-lint.min.js`, verified `<= 8 KB` / `8,192 B` hard budget) |
+| **Design Tokens** | `4,092` bytes (`maat-tokens.css`, verified `<= 4 KB` / `4,096 B` hard budget) |
 | **Runtime Dependencies** | `0` `npm` packages, `0` `pip` packages (pure ES2020 + Python 3 stdlib) |
-| **Security & Quality Gate** | Strict allowlists, `O(n)` Safe-Markdown, `MAAT-01..MAAT-16` + `MAAT-16 --self` |
-| **App Synthesizer** | `maat_forge.py` (4 archetypes: `tactile-inbox`, `workspace-drive`, `sql-studio`, `openapi-console`) |
+| **Hard Harm Gate** | Strict allowlists, `O(n)` Safe-Markdown, `MAAT-01..MAAT-18` (`MAAT-16 --self`) |
+| **Soft Harmony Mirror** | `maat_mirror.py` (strictly non-blocking exit-0 APCA / modular-scale / PNG 2D spectral diagnostics) |
+| **Dual Compilers** | `maat_forge.py` (4 strict-CSP web archetypes) + `maat_native_gen.py` (`Maat-IR` -> Web Safe-DOM + Native GLSL/WGSL SDF + C11 ABI + Android `ExploreByTouchHelper`) |
 | **License** | PolyForm Noncommercial License 1.0.0 ([LICENSE](LICENSE) & [NOTICE](NOTICE)) |
 
 ---
 
 ## The Feather-of-Truth Philosophy
 
-Every Maat artifact is weighed against strict deterministic budgets before shipping:
+Every Maat artifact is weighed against strict deterministic budgets before shipping, cleanly partitioning **Hard Harm Gates** (blocking) from **Soft Harmony Diagnostics** (non-blocking mirror):
 
 - **Featherweight Byte Ceilings:** Core runtime `< 28 KB`, component kit `<= 16 KB`, DOM/SVG layout linter `<= 8 KB`, and obsidian tokens `<= 4 KB` -- deterministically minified and verified via `build_maat.py`.
 - **Synchronous Frame-1 Boot (`< 15 ms`):** No `async` boot waterfalls or blocking network/crypto calls before first paint (`MAAT-12`).
-- **Safe-DOM & Strict CSP Portability (`MAAT-01`, `MAAT-14`):** Allowlisted `Maat.h`, `Maat.svg`, `Maat.md`, `Maat.mountSafe`, and `Maat.sanitizeUrl` eliminate raw HTML injection sinks, third-party CDNs, external `<img>` loads, and `<iframe>` embeds.
-- **Bespoke Visual Identity & Tactile Mobile Safety (`MAAT-11`, `MAAT-13`, `MAAT-15`):** Rejects trademark palette/SVG clones, enforces `flex-shrink: 0` + touch containment on mobile scroll/swipe rows, and requires collision-free pill labels on SVG/ERD diagrams.
-- **Self-Immune Verification (`MAAT-16`):** `python3 maat_check.py --self` audits Maat's own JS/CSS/Python sources, bundle budgets, and all four `maat_forge.py` archetypes.
+- **Safe-DOM & Unified Capability Bridge (`MAAT-01`, `MAAT-14`, `MAAT-17`):** Allowlisted `Maat.h`, `Maat.svg`, `Maat.md`, `Maat.mountSafe`, `Maat.sanitizeUrl`, and `Maat.bridge` eliminate XSS sinks, external CDNs/iframes, query-string `?cap=` leaks, and unauthenticated desktop/mobile IPC mutations.
+- **Legibility, Motion & Tactile Safety (`MAAT-11`, `MAAT-15`, `MAAT-18`):** Enforces mobile `flex-shrink: 0` + swipe containment, collision-free SVG pill labels, `APCA` perceptual contrast floors (`|L^c| >= 60` body / `>= 45` display), and `@media (prefers-reduced-motion: reduce)` guards whenever `@keyframes` is declared.
+- **Self-Immune Verification (`MAAT-16`):** `python3 maat_check.py --self` audits all 9 core Maat JS/CSS/Python sources, bundle budgets, and all four `maat_forge.py` archetypes.
 
 ---
 
@@ -46,7 +47,7 @@ Load `maat.min.js` alongside `maat-tokens.css`, `maat-kit.min.js`, and `maat-lay
     "div",
     { className: "maat-col" },
     kit.kpiStrip([
-      { label: "Core Bundle", value: "27,729 B", tone: "ok", sub: "< 28 KB budget" },
+      { label: "Core Bundle", value: "28,436 B", tone: "ok", sub: "< 28 KB budget" },
       { label: "Kit Bundle", value: "16,347 B", tone: "ok", sub: "<= 16 KB budget" },
       { label: "Layout Linter", value: "8,109 B", tone: "ok", sub: "<= 8 KB budget" },
       { label: "CSS Tokens", value: "4,092 B", tone: "ok", sub: "<= 4 KB budget" }
@@ -71,18 +72,23 @@ Load `maat.min.js` alongside `maat-tokens.css`, `maat-kit.min.js`, and `maat-lay
 </script>
 ```
 
-### App Forge (`maat_forge.py`)
-
-Synthesize a complete strict-CSP, single-bundle application from a JSON blueprint and self-verify it statically (`MAAT-01..16`) and in headless Chromium (`Maat.lintLayout` at `1280x800` and `375x812`):
+### App Forge (`maat_forge.py`) & Dual Native Compiler (`maat_native_gen.py`)
 
 ```bash
+# Synthesize & self-verify a strict-CSP single-bundle workspace app
 PYTHONDONTWRITEBYTECODE=1 python3 maat_forge.py \
   --spec examples/app-forge/workspace_spec.json \
-  --out /tmp/maat-workspace \
-  --verify --json
-```
+  --out /tmp/maat-workspace --verify --json
 
-Supported archetypes: `tactile-inbox`, `workspace-drive`, `sql-studio`, and `openapi-console`. See the runnable bad-legacy-vs-forged walkthrough in [examples/app-forge/](examples/app-forge/).
+# Compile one Maat-IR spec into Web Safe-DOM + Native GLSL/WGSL SDF + C11 64B ABI + Android TalkBack helper
+PYTHONDONTWRITEBYTECODE=1 python3 maat_native_gen.py \
+  --ir examples/native-cockpit/blindvpn_cockpit.ir.json \
+  --out /tmp/maat-cockpit --json
+
+# Run strictly non-blocking perceptual harmony diagnostics (always exits 0)
+PYTHONDONTWRITEBYTECODE=1 python3 maat_mirror.py \
+  --ui /tmp/maat-cockpit/web/index.html --json
+```
 
 ### Public Runtime Surface (`window.Maat`)
 
@@ -92,19 +98,15 @@ Supported archetypes: `tactile-inbox`, `workspace-drive`, `sql-studio`, and `ope
 | `svg(tag, props, ...children)` | Construct allowlisted vector graphics (`svg`, `g`, `path`, `rect`, `circle`, `line`, `polygon`, ...) |
 | `sanitizeUrl(url, options?)` | Validate `https:` and header-safe `mailto:` URLs (plus opt-in `allowRelative` / `allowDownloadBlob`) |
 | `md(markdownText)` | Render untrusted Markdown in `O(n)` time into a safe `DocumentFragment` |
-| `bindMdEditor(opts)` | Bind toolbar formatting, live Safe-Markdown preview, and keyboard shortcuts to a `<textarea>` |
-| `notionEditor(container, opts)` | Mount an interactive block-structured + raw Markdown editor with click-anywhere vertical placement (`focusAtPoint`, `getActiveRow`) |
+| `bindMdEditor(opts)` / `notionEditor(el, opts)` | Safe-Markdown textarea + block-structured interactive editor (`focusAtPoint`, `getActiveRow`) |
 | `modal(id, opts?)` | Accessible modal / docked panel / mobile-sheet state machine (`open`, `close`, `dock`, `expand`) |
-| `bindAction(id, fn, event?)` | Bind an event handler by element ID and register the binding for static `MAAT-04` verification |
-| `bindGroup(selector, fn, event?)` | Delegate events cleanly across matching child elements without inline event attributes |
-| `defineRoutes(map)` / `api(route, opts?)` | Declare typed client route schemas and execute schema-checked, optionally signed `fetch` calls |
+| `bindAction(id, fn)` / `bindGroup(sel, fn)` | Event binding & delegation verified statically by `MAAT-04` |
+| `defineRoutes(map)` / `api(route, opts?)` | Typed schema-checked client route execution |
+| `setTransport(fn)` / `bridge(opts?)` | Unified Web `fetch`, Desktop `#cap=` + `X-Blind-Cap` (with Frame-1 scrub), and Mobile zero-port native IPC (`BlindNative` / `webkit.messageHandlers`) |
 | `kit.*` | Fourteen Safe-DOM primitives & intrinsics (`icon`, `shell`, `kpiStrip`, `stepRail`, `keyCard`, `codeBlock`, `statusPill`, `tryItPanel`, `bindTactileList`, `pillSelect`, `paramField`, `railCard`, `stepTracker`, `mountSafe`) |
-| `bindTactileList(el, opts)` | Mobile tactile touch-hold (`380 ms`), drift-guarded elastic swipe (`76 px`/`118 px`/`0.35`), avatar multi-select, and undo callback controller |
-| `pillSelect` / `paramField` / `railCard` / `stepTracker` | Safe-DOM interactive pill/chip selector, labeled form fields, settlement rail cards, and ordered protocol step cards |
-| `mountSafe(el, markupOrNode)` | Zero-`innerHTML` allowlist HTML+SVG tokenizer and Safe-DOM mounter via `Maat.h` / `Maat.svg` / `replaceChildren()` |
 | `lintLayout(root?, opts?)` | Live DOM/SVG geometry auditor (`LINT-FLEX-SHRINK-CLIP`, `LINT-SIBLING-OVERLAP`, `LINT-SVG-TEXT-OVERLAP`, `LINT-TEXT-CLIPPED`, `LINT-VIEWPORT-BLEED-X`) |
 
-### Static Validator Rules (`MAAT-01..MAAT-16`)
+### Static Validator Rules (`MAAT-01..MAAT-18`)
 
 | Rule | Check |
 | :--- | :--- |
@@ -114,26 +116,28 @@ Supported archetypes: `tactile-inbox`, `workspace-drive`, `sql-studio`, and `ope
 | `MAAT-13` | No third-party vendor trademark color-combo or SVG path clones |
 | `MAAT-14` | Strict CSP portability (no `<iframe src=...>`, no non-`data:` `<img src=...>`, no external CDN/font URLs or CSS `@import`) |
 | `MAAT-15` | Tactile mobile & SVG safety (pill/offset SVG midpoint text, mobile row `flex-shrink: 0`, swipe container containment) |
-| `MAAT-16` | Self-immune audit (`python3 maat_check.py --self`) verifying Maat's own bundles, sources, and forged archetypes |
-
-See also the mobile inbox layout linter counterfactual walkthrough in [examples/layout-linter/](examples/layout-linter/).
+| `MAAT-16` | Self-immune audit (`python3 maat_check.py --self`) verifying all 9 core Maat sources, bundle budgets, and forged archetypes |
+| `MAAT-17` | Native/loopback bridge hygiene (zero `?cap=` query leaks, `#cap=` Frame-1 scrub, authenticated mutators, Prominent Disclosure on `--surface vpn`) |
+| `MAAT-18` | Objective legibility & motion safety (`APCA` `|L^c| >= 60` body / `>= 45` display + `prefers-reduced-motion: reduce` guard for `@keyframes`) |
 
 ---
 
 ## Repository Layout
 
 ```text
-maat.js / maat.min.js                         # Core ES2020 Safe-DOM, Safe-Markdown, editor, modal & API runtime (27,729 B)
+maat.js / maat.min.js                         # Core ES2020 Safe-DOM, Safe-Markdown, editor, modal, API & bridge runtime (28,436 B)
 maat-kit.js / maat-kit.min.js                 # Standardized 14-primitive component kit & intrinsics (16,347 B)
 maat-layout-lint.js / maat-layout-lint.min.js # Runtime DOM/SVG layout & overlap auditor (8,109 B)
 maat-tokens.css                               # Obsidian design token & component utility stylesheet (4,092 B)
 build_maat.py                                 # Zero-dependency deterministic ES2020 minifier & bundle verifier
-maat_check.py                                 # Static security, route-parity, layout & self-immune validator (MAAT-01..16)
+maat_check.py                                 # Static security, route-parity, layout, bridge & APCA validator (MAAT-01..18)
+maat_mirror.py                                # Strictly non-blocking perceptual harmony & 2D spatial spectrum mirror
 maat_forge.py                                 # Zero-dependency 4-archetype strict-CSP single-bundle app synthesizer
-examples/layout-linter/                       # Broken vs. fixed mobile inbox HTML demo, Playwright runner & sample report
-examples/app-forge/                           # Bad legacy app vs. forged workspace demo, blueprint spec & sample report
-test_maat*.mjs / test_maat*.py                # Node & Python core, kit, layout linter, and MAAT-01..16 test suites
-tests/test_maat_intrinsics.mjs                # Dedicated Maat intrinsics suite
+maat_native_gen.py                            # Maat-IR dual compiler (Web Safe-DOM + Native GLSL/WGSL SDF + C11 ABI + Android TalkBack)
+examples/app-forge/                           # Bad legacy app vs. forged workspace demo & spec
+examples/layout-linter/                       # Broken vs. fixed mobile inbox HTML demo & Playwright runner
+examples/native-cockpit/                      # Maat-IR 64B StateAtom64 dual-backend cockpit spec
+tests/                                        # Node, Python, Playwright browser, Forge, Native-Gen & Intrinsics test suites
 LICENSE / NOTICE                              # PolyForm Noncommercial License 1.0.0 & attribution notice
 ```
 
@@ -145,27 +149,27 @@ LICENSE / NOTICE                              # PolyForm Noncommercial License 1
 # 1. Verify deterministic minified bundles and byte budgets
 PYTHONDONTWRITEBYTECODE=1 python3 build_maat.py --check --require-node
 
-# 2. Run MAAT-16 self-immune audit across Maat sources, bundles, and all 4 forge archetypes
+# 2. Run MAAT-16 self-immune audit across all 9 Maat sources, bundles, and 4 forge archetypes
 PYTHONDONTWRITEBYTECODE=1 python3 maat_check.py --self
 
-# 3. Run Node.js core, kit, intrinsics, and runtime layout linter suites
-node test_maat.mjs
-node --test test_maat_kit.mjs test_maat_layout_lint.mjs tests/test_maat_intrinsics.mjs
+# 3. Run Node.js core, kit, layout linter, and intrinsics suites
+node tests/test_maat.mjs
+node --test tests/test_maat_kit.mjs tests/test_maat_layout_lint.mjs tests/test_maat_intrinsics.mjs
 
-# 4. Run Python static rules, App Forge, and browser verification suites
-PYTHONDONTWRITEBYTECODE=1 python3 -m unittest test_maat_check.py test_maat.py test_maat_forge_and_rules.py
+# 4. Run all Python static rules, App Forge, Mirror, and Native-Gen suites
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p "test_maat*.py"
 
 # 5. Run interactive browser counterfactual demos (requires Playwright + Chromium)
 PYTHONDONTWRITEBYTECODE=1 python3 examples/layout-linter/run_lint_demo.py
 PYTHONDONTWRITEBYTECODE=1 python3 examples/app-forge/run_forge_demo.py
-PYTHONDONTWRITEBYTECODE=1 python3 test_maat_browser.py
+PYTHONDONTWRITEBYTECODE=1 python3 tests/test_maat_browser.py
 ```
 
 ---
 
 ## Acknowledgments
 
-Special thanks and a public shoutout to the **Ripwire** team for building zero-dependency static code analysis, AST lint checks, structural clone detection, and ranked symbol mapping tooling. Ripwire's commitment to structural clarity and zero-bloat engineering helped keep Maat's runtime, component kit, minifier, app forge, and static security gate small and auditable.
+Special thanks and a public shoutout to the **Ripwire** team for building zero-dependency static code analysis, AST lint checks, structural clone detection, and ranked symbol mapping tooling. Ripwire's commitment to structural clarity and zero-bloat engineering helped keep Maat's runtime, component kit, minifier, app forge, native compiler, and static security gate small and auditable.
 
 ---
 

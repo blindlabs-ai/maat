@@ -6,7 +6,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
+const HERE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SRC_PATH = path.join(HERE, "maat-layout-lint.js");
 const MIN_PATH = path.join(HERE, "maat-layout-lint.min.js");
 const require = createRequire(import.meta.url);

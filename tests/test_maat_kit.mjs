@@ -12,7 +12,7 @@ import { describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const __dirname = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const CORE_MIN_PATH = path.join(__dirname, "maat.min.js");
 const KIT_SRC_PATH = path.join(__dirname, "maat-kit.js");
 const KIT_MIN_PATH = path.join(__dirname, "maat-kit.min.js");

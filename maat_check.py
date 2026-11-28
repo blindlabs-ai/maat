@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Maat Static Validator (MAAT-01 .. MAAT-17).
+Maat Static Validator (MAAT-01 .. MAAT-18).
 
 Zero external dependencies (Python 3 stdlib + sibling build_maat.py only).
 Never executes target server/UI Python modules; uses ast.parse() and HTMLParser exclusively.
@@ -2456,8 +2456,9 @@ def run_self_audit(root_dir: Optional[Path] = None) -> Dict[str, Any]:
         "maat.js", "maat-kit.js", "maat-layout-lint.js", "maat-tokens.css",
         "build_maat.py", "maat_check.py",
     ]
-    if (root / "maat_forge.py").is_file():
-        self_files.append("maat_forge.py")
+    for extra_py in ("maat_forge.py", "maat_mirror.py", "maat_native_gen.py"):
+        if (root / extra_py).is_file():
+            self_files.append(extra_py)
 
     checked_files: List[str] = []
     for rel in self_files:
@@ -2665,7 +2666,7 @@ def check_app(
 
 
 def main(argv: Optional[List[str]] = None, default_rule_prefix: str = "MAAT") -> int:
-    parser = argparse.ArgumentParser(description="Maat static validator (MAAT-01..MAAT-17)")
+    parser = argparse.ArgumentParser(description="Maat static validator (MAAT-01..MAAT-18)")
     parser.add_argument("--self", dest="self_audit", action="store_true", help="Run MAAT-16 self-immune audit on Maat itself")
     parser.add_argument("--ui", default=None, help="Path to UI .py or .html file")
     parser.add_argument("--server", default=None, help="Optional path to server .py file for route/header parity")
