@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Zero-dependency Node v22 test suite for BlindUI Kit (blindui-kit.js & blindui-kit.min.js).
+ * Zero-dependency Node v22 test suite for Maat Kit (maat-kit.js & maat-kit.min.js).
  * Tests all 8 primitives (icon, shell, kpiStrip, stepRail, keyCard, codeBlock, statusPill, tryItPanel),
  * XSS escaping, single-flight aria-busy locks, secretOnce clearing, CSS motion/layout, and bundle budgets.
  */
@@ -13,10 +13,10 @@ import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const CORE_MIN_PATH = path.join(__dirname, "blindui.min.js");
-const KIT_SRC_PATH = path.join(__dirname, "blindui-kit.js");
-const KIT_MIN_PATH = path.join(__dirname, "blindui-kit.min.js");
-const TOKENS_PATH = path.join(__dirname, "blindui-tokens.css");
+const CORE_MIN_PATH = path.join(__dirname, "maat.min.js");
+const KIT_SRC_PATH = path.join(__dirname, "maat-kit.js");
+const KIT_MIN_PATH = path.join(__dirname, "maat-kit.min.js");
+const TOKENS_PATH = path.join(__dirname, "maat-tokens.css");
 
 // Dynamic sink tokens so this file carries zero raw forbidden literals.
 const SINK_NEEDLES = [
@@ -254,14 +254,14 @@ function loadKitEnv(kitPath, opts = {}) {
   sandbox.window = sandbox;
 
   const ctx = vm.createContext(sandbox);
-  vm.runInContext(fs.readFileSync(CORE_MIN_PATH, "utf8"), ctx, { filename: "blindui.min.js" });
+  vm.runInContext(fs.readFileSync(CORE_MIN_PATH, "utf8"), ctx, { filename: "maat.min.js" });
   vm.runInContext(fs.readFileSync(kitPath, "utf8"), ctx, { filename: path.basename(kitPath) });
 
   return {
     ctx,
     document,
-    BlindUI: ctx.BlindUI,
-    kit: ctx.BlindUI.kit,
+    Maat: ctx.Maat,
+    kit: ctx.Maat.kit,
     clipboardWrites,
     timers,
     fetchCalls,
@@ -269,15 +269,15 @@ function loadKitEnv(kitPath, opts = {}) {
 }
 
 for (const [label, kitPath] of [
-  ["blindui-kit.js", KIT_SRC_PATH],
-  ["blindui-kit.min.js", KIT_MIN_PATH],
+  ["maat-kit.js", KIT_SRC_PATH],
+  ["maat-kit.min.js", KIT_MIN_PATH],
 ]) {
-  describe(`BlindUI.kit (${label})`, () => {
-    test("attaches version 1.0.0 and all 8 primitives onto BlindUI.kit", () => {
+  describe(`Maat.kit (${label})`, () => {
+    test("attaches version 1.0.0 and all 8 primitives onto Maat.kit", () => {
       const { kit } = loadKitEnv(kitPath);
       assert.equal(kit.version, "1.0.0");
       for (const fn of ["icon", "shell", "kpiStrip", "stepRail", "keyCard", "codeBlock", "statusPill", "tryItPanel"]) {
-        assert.equal(typeof kit[fn], "function", `missing BlindUI.kit.${fn}`);
+        assert.equal(typeof kit[fn], "function", `missing Maat.kit.${fn}`);
       }
     });
 
@@ -291,7 +291,7 @@ for (const [label, kitPath] of [
       for (const id of surfaces) {
         const el = kit.icon(id);
         assert.equal(el.tagName, "svg");
-        assert.equal(el.getAttribute("class"), "bk-ic");
+        assert.equal(el.getAttribute("class"), "mk-ic");
         assert.equal(el.getAttribute("data-surface"), id);
         assert.equal(el.getAttribute("width"), "14");
         assert.equal(el.getAttribute("height"), "14");
@@ -312,7 +312,7 @@ for (const [label, kitPath] of [
       for (const badId of ["unknown", "toString", "__proto__", null, undefined]) {
         const fb = kit.icon(badId);
         assert.equal(fb.tagName, "svg");
-        assert.equal(fb.getAttribute("class"), "bk-ic");
+        assert.equal(fb.getAttribute("class"), "mk-ic");
         assert.equal(fb.getAttribute("data-surface"), null);
         const d = findAll(fb, (n) => n.nodeType === 1 && n.tagName === "path")[0].getAttribute("d");
         assert.equal(d, pathBySurface.get("apps"));
@@ -332,26 +332,26 @@ for (const [label, kitPath] of [
     test("statusPill renders tone, dot, default IDLE, mount, and escapes XSS", () => {
       const { document, kit } = loadKitEnv(kitPath);
       const def = kit.statusPill();
-      assert.equal(def.className, "bui-pill");
+      assert.equal(def.className, "maat-pill");
       assert.equal(def.textContent, "IDLE");
 
       const host = document.createElement("div");
       const ok = kit.statusPill({ id: "p-ok", tone: "ok", label: XSS_TAG, mount: host });
       assert.equal(host.firstChild, ok);
       assert.equal(ok.id, "p-ok");
-      assert.ok(ok.classList.contains("bui-pill"));
-      assert.ok(ok.classList.contains("bui-ok"));
+      assert.ok(ok.classList.contains("maat-pill"));
+      assert.ok(ok.classList.contains("maat-ok"));
       assert.equal(ok.textContent, XSS_TAG);
       // Must be plain text node, zero <script> or <img> elements created.
       assert.equal(findAll(ok, (n) => n.nodeType === 1 && (n.tagName === "script" || n.tagName === "img")).length, 0);
 
       // Unknown tone is ignored safely.
       const badTone = kit.statusPill({ tone: "evil" + " xss", label: "WAIT" });
-      assert.equal(badTone.className, "bui-pill");
+      assert.equal(badTone.className, "maat-pill");
     });
 
     test("shell builds 5-surface suite nav, active state, URL sanitization, and XSS safety", () => {
-      const { document, BlindUI, kit } = loadKitEnv(kitPath);
+      const { document, Maat, kit } = loadKitEnv(kitPath);
       const sso = document.createElement("div");
       sso.id = "sso-slot";
       const mainNode = document.createElement("p");
@@ -372,7 +372,7 @@ for (const [label, kitPath] of [
       assert.equal(el.id, "dev-shell");
 
       // Malicious brandHref must degrade to <span> with no href.
-      const brandEl = findAll(el, (n) => n.nodeType === 1 && n.classList.contains("bui-brand"))[0];
+      const brandEl = findAll(el, (n) => n.nodeType === 1 && n.classList.contains("maat-brand"))[0];
       assert.ok(brandEl);
       assert.equal(brandEl.tagName, "span");
       assert.equal(brandEl.getAttribute("href"), null);
@@ -380,13 +380,13 @@ for (const [label, kitPath] of [
       assert.equal(findAll(el, (n) => n.nodeType === 1 && n.tagName === "script").length, 0);
 
       // Default 5 nav items with developers active and surface SVG icons.
-      const navLinks = findAll(el, (n) => n.nodeType === 1 && n.classList.contains("bui-tab"));
+      const navLinks = findAll(el, (n) => n.nodeType === 1 && n.classList.contains("maat-tab"));
       assert.equal(navLinks.length, 5);
       for (const link of navLinks) {
         const surf = link.getAttribute("data-surface");
         const svgs = findAll(link, (n) => n.nodeType === 1 && n.tagName === "svg");
         assert.equal(svgs.length, 1);
-        assert.equal(svgs[0].getAttribute("class"), "bk-ic");
+        assert.equal(svgs[0].getAttribute("class"), "mk-ic");
         assert.equal(svgs[0].getAttribute("data-surface"), surf);
         const p = findAll(svgs[0], (n) => n.nodeType === 1 && n.tagName === "path")[0];
         assert.ok(p && p.getAttribute("d") && p.getAttribute("d").length >= 10);
@@ -398,10 +398,10 @@ for (const [label, kitPath] of [
       assert.equal(devLink.tagName, "a");
       assert.equal(devLink.getAttribute("href"), "/developers/");
       assert.equal(devLink.getAttribute("aria-current"), "page");
-      assert.ok(devLink.classList.contains("bui-on"));
+      assert.ok(devLink.classList.contains("maat-on"));
 
       // Custom navItems: dangerous href degrades to <span>, plus icon:false, icon:"mail", and custom SVG passthrough.
-      const customSvg = BlindUI.svg("svg", { id: "custom-svg", width: 14, height: 14, viewBox: "0 0 24 24" });
+      const customSvg = Maat.svg("svg", { id: "custom-svg", width: 14, height: 14, viewBox: "0 0 24 24" });
       const mailPath = findAll(kit.icon("mail"), (n) => n.nodeType === 1 && n.tagName === "path")[0].getAttribute("d");
       const custom = kit.shell({
         brandHref: "/developers/",
@@ -411,10 +411,10 @@ for (const [label, kitPath] of [
           { id: "cust", label: "Custom", href: "/custom/", icon: customSvg },
         ],
       });
-      const brandA = findAll(custom, (n) => n.nodeType === 1 && n.classList.contains("bui-brand"))[0];
+      const brandA = findAll(custom, (n) => n.nodeType === 1 && n.classList.contains("maat-brand"))[0];
       assert.equal(brandA.tagName, "a");
       assert.equal(brandA.getAttribute("href"), "/developers/");
-      const tabs = findAll(custom, (n) => n.nodeType === 1 && n.classList.contains("bui-tab"));
+      const tabs = findAll(custom, (n) => n.nodeType === 1 && n.classList.contains("maat-tab"));
       assert.equal(tabs[0].tagName, "span");
       assert.equal(tabs[0].getAttribute("href"), null);
       assert.equal(findAll(tabs[0], (n) => n.nodeType === 1 && n.tagName === "svg").length, 0);
@@ -439,7 +439,7 @@ for (const [label, kitPath] of [
       assert.equal(strip.id, "kpis");
       const k1 = findById(strip, "k1");
       const k2 = findById(strip, "k2");
-      assert.ok(k1.classList.contains("bui-ok"));
+      assert.ok(k1.classList.contains("maat-ok"));
       assert.ok(k1.textContent.includes("42"));
       assert.ok(k1.textContent.includes("24h"));
       assert.ok(k2.textContent.includes("None yet"));
@@ -464,14 +464,14 @@ for (const [label, kitPath] of [
       const s2 = findById(rail, "s2");
       const s3 = findById(rail, "s3");
       assert.equal(s1.getAttribute("data-step-state"), "done");
-      assert.ok(s1.classList.contains("bk-dn"));
+      assert.ok(s1.classList.contains("mk-dn"));
       assert.ok(!s1.textContent.includes("HIDDEN_BODY"));
       assert.equal(findAll(s1, (n) => n.nodeType === 1 && n.tagName === "svg").length, 1);
       const chkPath = findAll(s1, (n) => n.nodeType === 1 && n.tagName === "path")[0];
       assert.ok(chkPath && chkPath.getAttribute("d") && chkPath.getAttribute("d").length >= 8);
 
       assert.equal(s2.getAttribute("data-step-state"), "active");
-      assert.ok(s2.classList.contains("bk-act"));
+      assert.ok(s2.classList.contains("mk-act"));
       assert.ok(s2.textContent.includes("ACTIVE_BODY"));
 
       assert.equal(s3.getAttribute("data-step-state"), "todo");
@@ -505,8 +505,8 @@ for (const [label, kitPath] of [
       });
 
       assert.equal(findById(card, "kc-prefix").textContent, "bl_live_abc123...");
-      assert.ok(findById(card, "kc-status").classList.contains("bui-ok"));
-      const fill = findAll(card, (n) => n.nodeType === 1 && n.classList.contains("bk-qf"))[0];
+      assert.ok(findById(card, "kc-status").classList.contains("maat-ok"));
+      const fill = findAll(card, (n) => n.nodeType === 1 && n.classList.contains("mk-qf"))[0];
       assert.equal(fill.style.width, "100%");
 
       // Copy secretOnce -> writes clipboard, flashes Copied, invokes onCopy.
@@ -527,7 +527,7 @@ for (const [label, kitPath] of [
       await Promise.all(copyBtn.click());
       assert.equal(clipboardWrites.length, 1);
 
-      // Mounted rotate button uses BlindUI.bindAction single-flight lock.
+      // Mounted rotate button uses Maat.bindAction single-flight lock.
       const rotateBtn = findById(card, "kc-rotate");
       const p1 = Promise.all(rotateBtn.click());
       assert.equal(rotateBtn.getAttribute("aria-busy"), "true");
@@ -552,7 +552,7 @@ for (const [label, kitPath] of [
           return new Promise((resolve) => { releaseDet = resolve; });
         },
       });
-      assert.ok(findById(detached, "kc-det-status").classList.contains("bui-err"));
+      assert.ok(findById(detached, "kc-det-status").classList.contains("maat-err"));
       const detRot = findById(detached, "kc-det-rotate");
       const dp = Promise.all(detRot.click());
       assert.equal(detRot.getAttribute("aria-busy"), "true");
@@ -597,7 +597,7 @@ for (const [label, kitPath] of [
       assert.equal(codeEl.getAttribute("data-lang"), null);
     });
 
-    test("tryItPanel switches presets, runs onRun & BlindUI.api fallback, handles 429/errors/renderResult", async () => {
+    test("tryItPanel switches presets, runs onRun & Maat.api fallback, handles 429/errors/renderResult", async () => {
       const { document, kit, fetchCalls } = loadKitEnv(kitPath);
       const seenCalls = [];
 
@@ -628,7 +628,7 @@ for (const [label, kitPath] of [
       assert.equal(seenCalls.length, 1);
       assert.equal(JSON.stringify(seenCalls[0].body), JSON.stringify({ doc: "a" }));
       assert.equal(findById(panel, "try1-status").textContent, "200 OK");
-      assert.ok(findById(panel, "try1-status").classList.contains("bui-ok"));
+      assert.ok(findById(panel, "try1-status").classList.contains("maat-ok"));
       assert.equal(findById(panel, "try1-latency").textContent, "18 ms");
       assert.equal(findById(panel, "try1-quota").textContent, "9 / 100");
       assert.ok(findById(panel, "try1-output").textContent.includes(XSS_TAG));
@@ -638,13 +638,13 @@ for (const [label, kitPath] of [
       nextResp = { ok: false, status: 429, error: "rate_limited" };
       await Promise.all(runBtn.click());
       assert.equal(findById(panel, "try1-status").textContent, "429 LIMITED");
-      assert.ok(findById(panel, "try1-status").classList.contains("bui-warn"));
+      assert.ok(findById(panel, "try1-status").classList.contains("maat-warn"));
 
       // Thrown error -> err tone + message rendered safely.
       nextResp = new Error("network_down");
       await Promise.all(runBtn.click());
       assert.equal(findById(panel, "try1-status").textContent, "ERROR");
-      assert.ok(findById(panel, "try1-status").classList.contains("bui-err"));
+      assert.ok(findById(panel, "try1-status").classList.contains("maat-err"));
       assert.equal(findById(panel, "try1-output").textContent, "network_down");
 
       // Switch preset updates route and clears body.
@@ -652,7 +652,7 @@ for (const [label, kitPath] of [
       assert.equal(findById(panel, "try1-route").textContent, "GET /api/v1/pricing");
       assert.equal(findById(panel, "try1-body").value, "");
 
-      // 2) BlindUI.api fallback + custom renderResult (returns safe node).
+      // 2) Maat.api fallback + custom renderResult (returns safe node).
       const apiPanel = kit.tryItPanel({
         id: "try2",
         presets: [{ id: "echo", label: "Echo", method: "POST", path: "/api/v1/echo", body: { x: 1 }, headers: { "X-Test": "1" } }],
@@ -673,14 +673,14 @@ for (const [label, kitPath] of [
   });
 }
 
-describe("BlindUI Kit Budgets & Hygiene", () => {
+describe("Maat Kit Budgets & Hygiene", () => {
   test("core < 28,672B, kit <= 16,384B, tokens <= 4,096B, 100% ASCII, 0 sinks and 0 dot-clamp", () => {
     const coreRaw = fs.readFileSync(CORE_MIN_PATH);
     const kitRaw = fs.readFileSync(KIT_MIN_PATH);
     const tokRaw = fs.readFileSync(TOKENS_PATH);
-    assert.ok(coreRaw.length < 28672, `blindui.min.js ${coreRaw.length} >= 28672`);
-    assert.ok(kitRaw.length <= 16384, `blindui-kit.min.js ${kitRaw.length} > 16384`);
-    assert.ok(tokRaw.length <= 4096, `blindui-tokens.css ${tokRaw.length} > 4096`);
+    assert.ok(coreRaw.length < 28672, `maat.min.js ${coreRaw.length} >= 28672`);
+    assert.ok(kitRaw.length <= 16384, `maat-kit.min.js ${kitRaw.length} > 16384`);
+    assert.ok(tokRaw.length <= 4096, `maat-tokens.css ${tokRaw.length} > 4096`);
 
     for (const p of [KIT_SRC_PATH, KIT_MIN_PATH, TOKENS_PATH]) {
       const raw = fs.readFileSync(p);
@@ -693,15 +693,15 @@ describe("BlindUI Kit Budgets & Hygiene", () => {
       assert.equal(CLAMP_RE.test(txt), false, `${path.basename(p)} contains forbidden dot-clamp call`);
     }
 
-    // CSS token invariants: 0 gradients, prefers-reduced-motion:reduce, >= 8 distinct @keyframes, .bk-in width:100%.
+    // CSS token invariants: 0 gradients, prefers-reduced-motion:reduce, >= 8 distinct @keyframes, .mk-in width:100%.
     const tokTxt = tokRaw.toString("ascii");
     for (const g of ["linear-gradient", "radial-gradient", "conic-gradient"]) {
-      assert.equal(tokTxt.includes(g), false, `blindui-tokens.css contains forbidden ${g}`);
+      assert.equal(tokTxt.includes(g), false, `maat-tokens.css contains forbidden ${g}`);
     }
-    assert.ok(tokTxt.includes("prefers-reduced-motion:reduce"), "blindui-tokens.css missing prefers-reduced-motion:reduce");
+    assert.ok(tokTxt.includes("prefers-reduced-motion:reduce"), "maat-tokens.css missing prefers-reduced-motion:reduce");
     const kfNames = new Set(Array.from(tokTxt.matchAll(/@keyframes\s+([a-zA-Z0-9_-]+)/g), (m) => m[1]));
-    assert.ok(kfNames.size >= 8, `blindui-tokens.css needs >= 8 distinct @keyframes, got ${kfNames.size}`);
-    assert.match(tokTxt, /\.bk-in[^{}]*\{[^}]*width:100%/, "blindui-tokens.css missing width:100% on .bk-in");
-    assert.match(tokTxt, /\.bk-bar,\.bui-box,\.bui-pre\{[^}]*max-width:100%/, "blindui-tokens.css missing max-width:100% on overflow boxes");
+    assert.ok(kfNames.size >= 8, `maat-tokens.css needs >= 8 distinct @keyframes, got ${kfNames.size}`);
+    assert.match(tokTxt, /\.mk-in[^{}]*\{[^}]*width:100%/, "maat-tokens.css missing width:100% on .mk-in");
+    assert.match(tokTxt, /\.mk-bar,\.maat-box,\.maat-pre\{[^}]*max-width:100%/, "maat-tokens.css missing max-width:100% on overflow boxes");
   });
 });

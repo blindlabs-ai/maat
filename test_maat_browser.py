@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Real headless Chrome browser self-test for BlindUI.notionEditor (Desktop + Mobile)."""
+"""Real headless Chrome browser self-test for Maat.notionEditor (Desktop + Mobile)."""
 
 from __future__ import annotations
 
@@ -7,8 +7,8 @@ from pathlib import Path
 import shutil
 import unittest
 
-BLINDUI_DIR = Path(__file__).resolve().parent
-MIN_PATH = BLINDUI_DIR / "blindui.min.js"
+MAAT_DIR = Path(__file__).resolve().parent
+MIN_PATH = MAAT_DIR / "maat.min.js"
 
 _STYLED_HTML = """<!doctype html>
 <html lang="en">
@@ -24,19 +24,19 @@ _STYLED_HTML = """<!doctype html>
     min-height: 180px; overflow-y: auto; padding: 16px 16px 48px; cursor: text;
     font-size: 14px; line-height: 24px;
   }
-  .bui-nb { position: relative; margin-bottom: 4px; }
-  .bui-nb-ed {
+  .maat-nb { position: relative; margin-bottom: 4px; }
+  .maat-nb-ed {
     position: relative; outline: none; min-height: 28px; line-height: 24px;
     margin: 0; padding: 2px 4px; caret-color: #00E08A; cursor: text;
   }
-  .bui-nb-ed[data-placeholder]:empty::before,
-  .bui-nb-ed.bui-nb-empty[data-placeholder]::before {
+  .maat-nb-ed[data-placeholder]:empty::before,
+  .maat-nb-ed.maat-nb-empty[data-placeholder]::before {
     content: attr(data-placeholder); position: absolute; left: 4px; right: 4px; top: 2px;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     color: #94a3b8; opacity: 0.72; pointer-events: none;
   }
   @media (max-width: 768px) {
-    .host, .host .bui-nb, .host .bui-nb-ed { font-size: 16px !important; line-height: 24px; }
+    .host, .host .maat-nb, .host .maat-nb-ed { font-size: 16px !important; line-height: 24px; }
   }
 </style>
 </head>
@@ -90,7 +90,7 @@ def _run_viewport_scenario(browser, *, mobile: bool, styled: bool) -> dict:
                 placeholder: "Write your message... (# Heading, **bold**, - list, > quote)"
               };
               if (ta) opts.textarea = ta;
-              window.__ed = window.BlindUI.notionEditor(host, opts);
+              window.__ed = window.Maat.notionEditor(host, opts);
             }"""
         )
 
@@ -111,7 +111,7 @@ def _run_viewport_scenario(browser, *, mobile: bool, styled: bool) -> dict:
               const blocks = [...host.children];
               const activeIdx = blocks.findIndex((b) => b.contains(document.activeElement));
               const texts = blocks.map((b) => b.textContent || "");
-              const edEl = blocks[activeIdx]?.querySelector(".bui-nb-ed");
+              const edEl = blocks[activeIdx]?.querySelector(".maat-nb-ed");
               const cs = edEl ? getComputedStyle(edEl) : null;
               return {
                 row: activeIdx,
@@ -138,7 +138,7 @@ def _run_viewport_scenario(browser, *, mobile: bool, styled: bool) -> dict:
 
         # 3. Row 1 click right below row 0 has zero dead zone
         page.evaluate("() => window.__ed.setMarkdown('')")
-        r0 = page.evaluate("() => document.querySelector('#editor .bui-nb').getBoundingClientRect()")
+        r0 = page.evaluate("() => document.querySelector('#editor .maat-nb').getBoundingClientRect()")
         row1_x = r0["left"] + 40
         row1_y = r0["bottom"] + 12
         if mobile:
@@ -150,7 +150,7 @@ def _run_viewport_scenario(browser, *, mobile: bool, styled: bool) -> dict:
         # 4. Existing line click keeps caret on that line
         page.evaluate("() => window.__ed.setMarkdown('Line zero\\n\\nLine one\\n\\nLine two')")
         r1 = page.evaluate(
-            "() => document.querySelectorAll('#editor .bui-nb-ed')[1].getBoundingClientRect()"
+            "() => document.querySelectorAll('#editor .maat-nb-ed')[1].getBoundingClientRect()"
         )
         ex_x = r1["left"] + 24
         ex_y = r1["top"] + r1["height"] / 2
@@ -191,7 +191,7 @@ def _run_viewport_scenario(browser, *, mobile: bool, styled: bool) -> dict:
         ctx.close()
 
 
-class TestBlindUiBrowserClickAnywhere(unittest.TestCase):
+class TestMaatBrowserClickAnywhere(unittest.TestCase):
     def test_desktop_and_mobile_click_anywhere_parity(self) -> None:
         try:
             from playwright.sync_api import sync_playwright

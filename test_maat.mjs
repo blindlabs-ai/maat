@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Zero-dependency Node v22 test suite for BlindUI (both blindui.js and blindui.min.js).
+ * Zero-dependency Node v22 test suite for Maat (both maat.js and maat.min.js).
  * Uses a deterministic in-memory mock DOM + vm isolation to verify XSS hardening,
  * linear O(n) Markdown parsing, bindMdEditor, modal, bindAction/bindGroup, and api/schemas.
  */
@@ -13,8 +13,8 @@ import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const SRC_PATH = path.join(__dirname, "blindui.js");
-const MIN_PATH = path.join(__dirname, "blindui.min.js");
+const SRC_PATH = path.join(__dirname, "maat.js");
+const MIN_PATH = path.join(__dirname, "maat.min.js");
 
 // Construct forbidden sink strings dynamically so this test file contains zero raw literals.
 const SINK_INNER = "inner" + "HTML";
@@ -397,9 +397,9 @@ function loadBundle(filePath) {
   const mod = { exports: {} };
   env.module = mod;
   vm.runInNewContext(code, env, { filename: path.basename(filePath) });
-  assert.ok(env.BlindUI, `${path.basename(filePath)} must attach globalThis.BlindUI`);
-  assert.equal(mod.exports, env.BlindUI, `${path.basename(filePath)} must export BlindUI on module.exports`);
-  return { BlindUI: env.BlindUI, env, doc: env.document };
+  assert.ok(env.Maat, `${path.basename(filePath)} must attach globalThis.Maat`);
+  assert.equal(mod.exports, env.Maat, `${path.basename(filePath)} must export Maat on module.exports`);
+  return { Maat: env.Maat, env, doc: env.document };
 }
 
 function serializeNode(node) {
@@ -432,15 +432,15 @@ async function test(name, fn) {
 }
 
 async function runSuiteForBuild(label, filePath) {
-  const { BlindUI, env, doc } = loadBundle(filePath);
+  const { Maat, env, doc } = loadBundle(filePath);
 
   await test(`${label}: exports surface & version`, () => {
-    assert.equal(BlindUI.version, "1.0.0");
+    assert.equal(Maat.version, "1.0.0");
     for (const key of [
       "h", "svg", "sanitizeUrl", "md", "bindMdEditor", "notionEditor", "modal",
       "bindAction", "bindGroup", "api", "defineRoutes", "setSigner", "_missingBindings",
     ]) {
-      assert.ok(key in BlindUI, `Missing export ${key}`);
+      assert.ok(key in Maat, `Missing export ${key}`);
     }
   });
 
@@ -493,18 +493,18 @@ async function runSuiteForBuild(label, filePath) {
       "https://example.com/" + "a".repeat(2040),
     ];
     for (const u of badUrls) {
-      assert.equal(BlindUI.sanitizeUrl(u), null, `Must reject bad URL: ${JSON.stringify(u)}`);
+      assert.equal(Maat.sanitizeUrl(u), null, `Must reject bad URL: ${JSON.stringify(u)}`);
     }
-    assert.equal(BlindUI.sanitizeUrl("blob:", { allowDownloadBlob: true }), null);
-    assert.equal(BlindUI.sanitizeUrl("blob:https://app.test/abc", { allowDownloadBlob: true }), "blob:https://app.test/abc");
-    assert.equal(BlindUI.sanitizeUrl("/api/v1/feed", { allowRelative: true }), "/api/v1/feed");
-    assert.equal(BlindUI.sanitizeUrl("./api/v1/feed", { allowRelative: true }), "./api/v1/feed");
-    assert.equal(BlindUI.sanitizeUrl("//evil.com", { allowRelative: true }), null);
-    assert.equal(BlindUI.sanitizeUrl("https://example.com/a?x=1#y"), "https://example.com/a?x=1#y");
-    assert.equal(BlindUI.sanitizeUrl("  HTTPS://Example.COM:8443/ok  "), "https://Example.COM:8443/ok");
-    assert.equal(BlindUI.sanitizeUrl("mailto:alice@example.com"), "mailto:alice@example.com");
+    assert.equal(Maat.sanitizeUrl("blob:", { allowDownloadBlob: true }), null);
+    assert.equal(Maat.sanitizeUrl("blob:https://app.test/abc", { allowDownloadBlob: true }), "blob:https://app.test/abc");
+    assert.equal(Maat.sanitizeUrl("/api/v1/feed", { allowRelative: true }), "/api/v1/feed");
+    assert.equal(Maat.sanitizeUrl("./api/v1/feed", { allowRelative: true }), "./api/v1/feed");
+    assert.equal(Maat.sanitizeUrl("//evil.com", { allowRelative: true }), null);
+    assert.equal(Maat.sanitizeUrl("https://example.com/a?x=1#y"), "https://example.com/a?x=1#y");
+    assert.equal(Maat.sanitizeUrl("  HTTPS://Example.COM:8443/ok  "), "https://Example.COM:8443/ok");
+    assert.equal(Maat.sanitizeUrl("mailto:alice@example.com"), "mailto:alice@example.com");
     assert.equal(
-      BlindUI.sanitizeUrl("mailto:alice@example.com?subject=Hello%20World"),
+      Maat.sanitizeUrl("mailto:alice@example.com?subject=Hello%20World"),
       "mailto:alice@example.com?subject=Hello%20World"
     );
   });
@@ -545,7 +545,7 @@ async function runSuiteForBuild(label, filePath) {
     ];
     assert.ok(xssPayloads.length >= 30);
     for (const payload of xssPayloads) {
-      const frag = BlindUI.md(payload);
+      const frag = Maat.md(payload);
       walkNodes(frag, (node) => {
         if (node.nodeType === 1) {
           assert.ok(ALLOWED_MD_TAGS.has(node.tagName), `Disallowed tag <${node.tagName}> from ${payload}`);
@@ -567,7 +567,7 @@ async function runSuiteForBuild(label, filePath) {
       });
     }
     // Verify image syntax emits zero <img> and zero <a> and preserves text
-    const imgFrag = BlindUI.md("before ![pic](https://example.com/a.png) after");
+    const imgFrag = Maat.md("before ![pic](https://example.com/a.png) after");
     const imgTags = [];
     walkNodes(imgFrag, (n) => { if (n.nodeType === 1) imgTags.push(n.tagName); });
     assert.deepEqual(imgTags, ["p"]);
@@ -577,33 +577,33 @@ async function runSuiteForBuild(label, filePath) {
   await test(`${label}: h() and svg() >= 25 adversarial + valid DOM cases`, () => {
     const disallowedTags = ["script", "style", "img", "object", "embed", "link", "meta", "base", "svg", "", 42];
     for (const t of disallowedTags) {
-      assert.throws(() => BlindUI.h(t), /blindui_disallowed_tag/);
+      assert.throws(() => Maat.h(t), /maat_disallowed_tag/);
     }
     // iframe must require blob: src
-    assert.throws(() => BlindUI.h("iframe"), /blindui_disallowed_iframe_src/);
-    assert.throws(() => BlindUI.h("iframe", {}), /blindui_disallowed_iframe_src/);
-    assert.throws(() => BlindUI.h("iframe", { src: "https://example.com" }), /blindui_disallowed_iframe_src/);
-    assert.throws(() => BlindUI.h("iframe", { src: "javascript:alert(1)" }), /blindui_disallowed_iframe_src/);
-    const okFrame = BlindUI.h("iframe", { src: "blob:https://app.test/doc-1", title: "Preview" });
+    assert.throws(() => Maat.h("iframe"), /maat_disallowed_iframe_src/);
+    assert.throws(() => Maat.h("iframe", {}), /maat_disallowed_iframe_src/);
+    assert.throws(() => Maat.h("iframe", { src: "https://example.com" }), /maat_disallowed_iframe_src/);
+    assert.throws(() => Maat.h("iframe", { src: "javascript:alert(1)" }), /maat_disallowed_iframe_src/);
+    const okFrame = Maat.h("iframe", { src: "blob:https://app.test/doc-1", title: "Preview" });
     assert.equal(okFrame.getAttribute("src"), "blob:https://app.test/doc-1");
 
     // Forbidden props & URLs
-    assert.throws(() => BlindUI.h("div", "bad-props"), /blindui_invalid_props/);
-    assert.throws(() => BlindUI.h("div", { [SINK_INNER]: "<b>x</b>" }), /blindui_disallowed_prop/);
-    assert.throws(() => BlindUI.h("div", { [SINK_OUTER]: "<b>x</b>" }), /blindui_disallowed_prop/);
-    assert.throws(() => BlindUI.h("div", { [SINK_INSERT_ADJ]: "x" }), /blindui_disallowed_prop/);
-    assert.throws(() => BlindUI.h("div", { srcdoc: "x" }), /blindui_disallowed_prop/);
-    assert.throws(() => BlindUI.h("div", { onclick: "alert(1)" }), /blindui_disallowed_prop:onclick/);
-    assert.throws(() => BlindUI.h("div", { style: "color:red" }), /blindui_disallowed_prop:style/);
-    assert.throws(() => BlindUI.h("div", { style: { cssText: "color:red" } }), /blindui_disallowed_prop:style\.cssText/);
-    assert.throws(() => BlindUI.h("div", { dataset: "bad" }), /blindui_disallowed_prop:dataset/);
-    assert.throws(() => BlindUI.h("div", { bogusProp: "x" }), /blindui_disallowed_prop:bogusProp/);
-    assert.throws(() => BlindUI.h("a", { href: "javascript:alert(1)" }), /blindui_disallowed_url:href/);
-    assert.throws(() => BlindUI.h("a", { href: "blob:https://app.test/1" }), /blindui_disallowed_url:href/);
+    assert.throws(() => Maat.h("div", "bad-props"), /maat_invalid_props/);
+    assert.throws(() => Maat.h("div", { [SINK_INNER]: "<b>x</b>" }), /maat_disallowed_prop/);
+    assert.throws(() => Maat.h("div", { [SINK_OUTER]: "<b>x</b>" }), /maat_disallowed_prop/);
+    assert.throws(() => Maat.h("div", { [SINK_INSERT_ADJ]: "x" }), /maat_disallowed_prop/);
+    assert.throws(() => Maat.h("div", { srcdoc: "x" }), /maat_disallowed_prop/);
+    assert.throws(() => Maat.h("div", { onclick: "alert(1)" }), /maat_disallowed_prop:onclick/);
+    assert.throws(() => Maat.h("div", { style: "color:red" }), /maat_disallowed_prop:style/);
+    assert.throws(() => Maat.h("div", { style: { cssText: "color:red" } }), /maat_disallowed_prop:style\.cssText/);
+    assert.throws(() => Maat.h("div", { dataset: "bad" }), /maat_disallowed_prop:dataset/);
+    assert.throws(() => Maat.h("div", { bogusProp: "x" }), /maat_disallowed_prop:bogusProp/);
+    assert.throws(() => Maat.h("a", { href: "javascript:alert(1)" }), /maat_disallowed_url:href/);
+    assert.throws(() => Maat.h("a", { href: "blob:https://app.test/1" }), /maat_disallowed_url:href/);
 
     // Valid download blob & relative href, dataset, event listener, boolean props, nested children
     let clicked = 0;
-    const el = BlindUI.h(
+    const el = Maat.h(
       "div",
       {
         id: "box",
@@ -615,9 +615,9 @@ async function runSuiteForBuild(label, filePath) {
         tabIndex: 0,
         onclick: () => { clicked += 1; },
       },
-      BlindUI.h("a", { href: "blob:https://app.test/1", download: "out.txt" }, "DL"),
-      BlindUI.h("a", { href: "/local" }, "Home"),
-      BlindUI.h("button", { disabled: true, value: "v1" }, ["Ok", false, null, 7])
+      Maat.h("a", { href: "blob:https://app.test/1", download: "out.txt" }, "DL"),
+      Maat.h("a", { href: "/local" }, "Home"),
+      Maat.h("button", { disabled: true, value: "v1" }, ["Ok", false, null, 7])
     );
     assert.equal(el.id, "box");
     assert.equal(el.className, "card");
@@ -635,18 +635,18 @@ async function runSuiteForBuild(label, filePath) {
 
     // svg() checks
     for (const t of ["script", "foreignObject", "animate", "use", "image", "a"]) {
-      assert.throws(() => BlindUI.svg(t), /blindui_disallowed_svg_tag/);
+      assert.throws(() => Maat.svg(t), /maat_disallowed_svg_tag/);
     }
-    assert.throws(() => BlindUI.svg("svg", "bad"), /blindui_disallowed_svg_attr/);
-    assert.throws(() => BlindUI.svg("svg", { onload: "1" }), /blindui_disallowed_svg_attr:onload/);
-    assert.throws(() => BlindUI.svg("svg", { onClick: "1" }), /blindui_disallowed_svg_attr:onClick/);
-    assert.throws(() => BlindUI.svg("path", { href: "javascript:1" }), /blindui_disallowed_svg_attr:href/);
-    assert.throws(() => BlindUI.svg("path", { "xlink:href": "https://x.y" }), /blindui_disallowed_svg_attr:xlink:href/);
-    assert.throws(() => BlindUI.svg("svg", { style: { cssText: "x" } }), /blindui_disallowed_svg_attr:style\.cssText/);
-    const icon = BlindUI.svg(
+    assert.throws(() => Maat.svg("svg", "bad"), /maat_disallowed_svg_attr/);
+    assert.throws(() => Maat.svg("svg", { onload: "1" }), /maat_disallowed_svg_attr:onload/);
+    assert.throws(() => Maat.svg("svg", { onClick: "1" }), /maat_disallowed_svg_attr:onClick/);
+    assert.throws(() => Maat.svg("path", { href: "javascript:1" }), /maat_disallowed_svg_attr:href/);
+    assert.throws(() => Maat.svg("path", { "xlink:href": "https://x.y" }), /maat_disallowed_svg_attr:xlink:href/);
+    assert.throws(() => Maat.svg("svg", { style: { cssText: "x" } }), /maat_disallowed_svg_attr:style\.cssText/);
+    const icon = Maat.svg(
       "svg",
       { viewBox: "0 0 24 24", className: "ico", style: { stroke: "currentColor" } },
-      BlindUI.svg("path", { d: "M0 0L10 10" })
+      Maat.svg("path", { d: "M0 0L10 10" })
     );
     assert.equal(icon.namespaceURI, "http://www.w3.org/2000/svg");
     assert.equal(icon.getAttribute("class"), "ico");
@@ -655,27 +655,27 @@ async function runSuiteForBuild(label, filePath) {
 
   await test(`${label}: md semantics (parens, underscore, h4, lists, fences, maxDepth, >256KiB UTF-8 truncation)`, () => {
     // Balanced parens: depth 4 passes, depth 5 fails
-    const p4 = BlindUI.md("[wiki](https://en.wikipedia.org/wiki/A(b(c(d(e)))))");
+    const p4 = Maat.md("[wiki](https://en.wikipedia.org/wiki/A(b(c(d(e)))))");
     let links4 = [];
     walkNodes(p4, (n) => { if (n.nodeType === 1 && n.tagName === "a") links4.push(n.getAttribute("href")); });
     assert.deepEqual(links4, ["https://en.wikipedia.org/wiki/A(b(c(d(e))))"]);
 
-    const p5 = BlindUI.md("[wiki](https://en.wikipedia.org/wiki/A(b(c(d(e(f))))))");
+    const p5 = Maat.md("[wiki](https://en.wikipedia.org/wiki/A(b(c(d(e(f))))))");
     let links5 = [];
     walkNodes(p5, (n) => { if (n.nodeType === 1 && n.tagName === "a") links5.push(n.getAttribute("href")); });
     assert.deepEqual(links5, []);
 
     // _underscore_ preserved literally
-    const und = BlindUI.md("snake_case and _underscore_ text");
+    const und = Maat.md("snake_case and _underscore_ text");
     assert.equal(serializeNode(und), `[#frag <p>"snake_case and _underscore_ text"</p>]`);
 
     // #### renders as <p>, while #, ##, ### render h1..h3
-    const heads = BlindUI.md("# One\n## Two\n### Three\n#### Four");
+    const heads = Maat.md("# One\n## Two\n### Three\n#### Four");
     assert.deepEqual(heads.childNodes.map((n) => n.tagName), ["h1", "h2", "h3", "p"]);
     assert.equal(heads.childNodes[3].textContent, "#### Four");
 
     // Rich Markdown blocks: fences, hr, ordered start, nested lists, blockquote, strong/em/code
-    const rich = BlindUI.md(
+    const rich = Maat.md(
       "```js\nconst x = 1;\n```\n---\n3. first\n  - nested\n> quoted **bold *and em*** `code`"
     );
     assert.equal(rich.childNodes[0].tagName, "pre");
@@ -687,14 +687,14 @@ async function runSuiteForBuild(label, filePath) {
     assert.equal(rich.childNodes[3].tagName, "blockquote");
 
     // Star bullet list (* item) supported identically to dash bullet
-    const starUl = BlindUI.md("* alpha\n* beta");
+    const starUl = Maat.md("* alpha\n* beta");
     assert.equal(starUl.childNodes.length, 1);
     assert.equal(starUl.childNodes[0].tagName, "ul");
     assert.deepEqual(starUl.childNodes[0].childNodes.map((n) => n.textContent), ["alpha", "beta"]);
 
     // maxDepth default <= 8 (blockquote nesting)
     const deepBq = "> ".repeat(20) + "leaf";
-    const deepFrag = BlindUI.md(deepBq);
+    const deepFrag = Maat.md(deepBq);
     let maxBq = 0;
     function countBq(node, depth) {
       const next = node.nodeType === 1 && node.tagName === "blockquote" ? depth + 1 : depth;
@@ -705,7 +705,7 @@ async function runSuiteForBuild(label, filePath) {
     assert.ok(maxBq <= 8, `Expected blockquote depth <= 8, got ${maxBq}`);
 
     // maxDepth user override capped at 16
-    const deepFrag16 = BlindUI.md("> ".repeat(30) + "leaf", { maxDepth: 99 });
+    const deepFrag16 = Maat.md("> ".repeat(30) + "leaf", { maxDepth: 99 });
     let maxBq16 = 0;
     function countBq16(node, depth) {
       const next = node.nodeType === 1 && node.tagName === "blockquote" ? depth + 1 : depth;
@@ -718,7 +718,7 @@ async function runSuiteForBuild(label, filePath) {
     // > 256 KiB UTF-8 truncation + surrogate-pair safety (4-byte emoji U+1F680)
     const emoji = "\uD83D\uDE80"; // 4 UTF-8 bytes, 2 UTF-16 code units
     const bigEmoji = "a" + emoji.repeat(70000); // 1 + 280,000 bytes > 262,144 B
-    const truncFrag = BlindUI.md(bigEmoji);
+    const truncFrag = Maat.md(bigEmoji);
     const lastEl = truncFrag.childNodes[truncFrag.childNodes.length - 1];
     assert.equal(lastEl.tagName, "p");
     assert.equal(lastEl.className, "md-trunc");
@@ -743,11 +743,11 @@ async function runSuiteForBuild(label, filePath) {
     while (Buffer.byteLength(doc10k, "utf8") < 10240) doc10k += chunk;
 
     // Warmup
-    for (let i = 0; i < 10; i++) BlindUI.md(doc10k);
+    for (let i = 0; i < 10; i++) Maat.md(doc10k);
     const times = [];
     for (let i = 0; i < 31; i++) {
       const t0 = performance.now();
-      BlindUI.md(doc10k);
+      Maat.md(doc10k);
       times.push(performance.now() - t0);
     }
     times.sort((a, b) => a - b);
@@ -765,7 +765,7 @@ async function runSuiteForBuild(label, filePath) {
     ];
     for (const [bName, payload] of bombs) {
       const t0 = performance.now();
-      const frag = BlindUI.md(payload);
+      const frag = Maat.md(payload);
       const dt = performance.now() - t0;
       assert.ok(frag.childNodes.length >= 1, `Bomb ${bName} produced empty fragment`);
       assert.ok(dt < 30.0, `${label}: bomb '${bName}' took ${dt.toFixed(2)} ms (expected linear O(n) < 30 ms)`);
@@ -773,25 +773,25 @@ async function runSuiteForBuild(label, filePath) {
   });
 
   await test(`${label}: bindMdEditor (9 formats, shortcuts, modes, rAF preview, scroll sync)`, () => {
-    const ta = doc.register(BlindUI.h("textarea", { id: "ed-ta" }));
-    const pv = doc.register(BlindUI.h("div", { id: "ed-pv" }));
-    const stage = doc.register(BlindUI.h("div", { id: "ed-stage" }));
-    const tabW = doc.register(BlindUI.h("button", { id: "tab-w" }));
-    const tabS = doc.register(BlindUI.h("button", { id: "tab-s" }));
-    const tabP = doc.register(BlindUI.h("button", { id: "tab-p" }));
-    const btnBold = doc.register(BlindUI.h("button", { id: "tb-bold" }));
-    const btnItalic = doc.register(BlindUI.h("button", { id: "tb-italic" }));
-    const btnCode = doc.register(BlindUI.h("button", { id: "tb-code" }));
-    const btnLink = doc.register(BlindUI.h("button", { id: "tb-link" }));
-    const btnHr = doc.register(BlindUI.h("button", { id: "tb-hr" }));
-    const btnH1 = doc.register(BlindUI.h("button", { id: "tb-h1" }));
-    const btnH2 = doc.register(BlindUI.h("button", { id: "tb-h2" }));
-    const btnList = doc.register(BlindUI.h("button", { id: "tb-list" }));
-    const btnQuote = doc.register(BlindUI.h("button", { id: "tb-quote" }));
+    const ta = doc.register(Maat.h("textarea", { id: "ed-ta" }));
+    const pv = doc.register(Maat.h("div", { id: "ed-pv" }));
+    const stage = doc.register(Maat.h("div", { id: "ed-stage" }));
+    const tabW = doc.register(Maat.h("button", { id: "tab-w" }));
+    const tabS = doc.register(Maat.h("button", { id: "tab-s" }));
+    const tabP = doc.register(Maat.h("button", { id: "tab-p" }));
+    const btnBold = doc.register(Maat.h("button", { id: "tb-bold" }));
+    const btnItalic = doc.register(Maat.h("button", { id: "tb-italic" }));
+    const btnCode = doc.register(Maat.h("button", { id: "tb-code" }));
+    const btnLink = doc.register(Maat.h("button", { id: "tb-link" }));
+    const btnHr = doc.register(Maat.h("button", { id: "tb-hr" }));
+    const btnH1 = doc.register(Maat.h("button", { id: "tb-h1" }));
+    const btnH2 = doc.register(Maat.h("button", { id: "tb-h2" }));
+    const btnList = doc.register(Maat.h("button", { id: "tb-list" }));
+    const btnQuote = doc.register(Maat.h("button", { id: "tb-quote" }));
 
     let dirty = 0;
     const modesSeen = [];
-    const ed = BlindUI.bindMdEditor({
+    const ed = Maat.bindMdEditor({
       textareaId: "ed-ta",
       previewId: "ed-pv",
       stageId: "ed-stage",
@@ -914,17 +914,17 @@ async function runSuiteForBuild(label, filePath) {
   });
 
   await test(`${label}: modal (states, Escape stack, focus restore, onBeforeClose, backdrop, mobile resize/visualViewport)`, () => {
-    assert.throws(() => BlindUI.modal("no-such-modal"), /blindui_missing_id:no-such-modal/);
+    assert.throws(() => Maat.modal("no-such-modal"), /maat_missing_id:no-such-modal/);
 
-    const trigger = doc.register(BlindUI.h("button", { id: "open-btn" }));
-    const mEl = doc.register(BlindUI.h("div", { id: "cmp-modal" }));
-    const bdEl = doc.register(BlindUI.h("div", { id: "cmp-bd" }));
-    const dlgEl = doc.register(BlindUI.h("div", { id: "dlg-modal" }));
-    const dlgBd = doc.register(BlindUI.h("div", { id: "dlg-bd" }));
+    const trigger = doc.register(Maat.h("button", { id: "open-btn" }));
+    const mEl = doc.register(Maat.h("div", { id: "cmp-modal" }));
+    const bdEl = doc.register(Maat.h("div", { id: "cmp-bd" }));
+    const dlgEl = doc.register(Maat.h("div", { id: "dlg-modal" }));
+    const dlgBd = doc.register(Maat.h("div", { id: "dlg-bd" }));
 
     const transitions = [];
     let allowClose = true;
-    const dock = BlindUI.modal("cmp-modal", {
+    const dock = Maat.modal("cmp-modal", {
       mode: "dock",
       backdropId: "cmp-bd",
       closeOnBackdrop: "shrink",
@@ -975,7 +975,7 @@ async function runSuiteForBuild(label, filePath) {
     assert.equal(dock.getState(), "MINIMIZED");
 
     // Stack order: open dialog on top of dock
-    const dlg = BlindUI.modal("dlg-modal", { backdropId: "dlg-bd" });
+    const dlg = Maat.modal("dlg-modal", { backdropId: "dlg-bd" });
     dlg.open();
     assert.equal(dlg.getState(), "OPEN");
     assert.equal(dlgBd.style.display, "");
@@ -1005,22 +1005,22 @@ async function runSuiteForBuild(label, filePath) {
   });
 
   await test(`${label}: bindAction (missing ID, async lock, aria-busy) and bindGroup`, async () => {
-    const beforeLen = BlindUI._missingBindings.length;
-    assert.throws(() => BlindUI.bindAction("missing-strict", () => {}), /blindui_missing_id:missing-strict/);
-    assert.equal(BlindUI._missingBindings[beforeLen], "missing-strict");
+    const beforeLen = Maat._missingBindings.length;
+    assert.throws(() => Maat.bindAction("missing-strict", () => {}), /maat_missing_id:missing-strict/);
+    assert.equal(Maat._missingBindings[beforeLen], "missing-strict");
 
-    const noop = BlindUI.bindAction("missing-lax", () => {}, "click", { strict: false });
+    const noop = Maat.bindAction("missing-lax", () => {}, "click", { strict: false });
     assert.equal(typeof noop, "function");
-    assert.equal(BlindUI._missingBindings[beforeLen + 1], "missing-lax");
+    assert.equal(Maat._missingBindings[beforeLen + 1], "missing-lax");
 
-    const btn = doc.register(BlindUI.h("button", { id: "act-btn" }));
+    const btn = doc.register(Maat.h("button", { id: "act-btn" }));
     let calls = 0;
     let resolvePending;
-    const unbind = BlindUI.bindAction("act-btn", () => {
+    const unbind = Maat.bindAction("act-btn", () => {
       calls += 1;
       return new Promise((res) => { resolvePending = res; });
     });
-    assert.equal(env.__blindui_bound_ids["act-btn"], true);
+    assert.equal(env.__maat_bound_ids["act-btn"], true);
 
     const p1 = btn.dispatchEvent({ type: "click" });
     assert.equal(btn.getAttribute("aria-busy"), "true");
@@ -1037,18 +1037,18 @@ async function runSuiteForBuild(label, filePath) {
     assert.equal(calls, 1);
 
     // Sync throw still clears aria-busy
-    const errBtn = doc.register(BlindUI.h("button", { id: "err-btn" }));
-    BlindUI.bindAction("err-btn", () => { throw new Error("boom"); });
+    const errBtn = doc.register(Maat.h("button", { id: "err-btn" }));
+    Maat.bindAction("err-btn", () => { throw new Error("boom"); });
     assert.throws(() => errBtn.dispatchEvent({ type: "click" }), /boom/);
     assert.equal(errBtn.getAttribute("aria-busy"), null);
 
     // bindGroup delegation
-    const parent = BlindUI.h("div", { className: "row" });
-    const child = BlindUI.h("span", null, "inner");
+    const parent = Maat.h("div", { className: "row" });
+    const child = Maat.h("span", null, "inner");
     parent.appendChild(child);
     let delegated = null;
-    const unbindGrp = BlindUI.bindGroup(".row", (ev, matched) => { delegated = matched; });
-    assert.equal(env.__blindui_bound_selectors[".row"], true);
+    const unbindGrp = Maat.bindGroup(".row", (ev, matched) => { delegated = matched; });
+    assert.equal(env.__maat_bound_selectors[".row"], true);
     doc.dispatchEvent({ type: "click", target: child });
     assert.equal(delegated, parent);
     delegated = null;
@@ -1065,7 +1065,7 @@ async function runSuiteForBuild(label, filePath) {
       return nextResp;
     };
 
-    BlindUI.defineRoutes({
+    Maat.defineRoutes({
       "POST ./api/v1/messages": {
         auth: "mailbox_sig",
         req: {
@@ -1090,7 +1090,7 @@ async function runSuiteForBuild(label, filePath) {
     });
 
     // Fail-fast client_schema_error before fetch
-    const badEmail = await BlindUI.api("POST /api/v1/messages", {
+    const badEmail = await Maat.api("POST /api/v1/messages", {
       body: { to: "not-email", subject: "hi" },
     });
     assert.equal(badEmail.ok, false);
@@ -1099,20 +1099,20 @@ async function runSuiteForBuild(label, filePath) {
     assert.equal(badEmail.detail, "body.to:email");
     assert.equal(fetchCalls.length, 0);
 
-    const badInt = await BlindUI.api("POST /api/v1/messages", {
+    const badInt = await Maat.api("POST /api/v1/messages", {
       body: { to: "a@b.com", subject: "hi", priority: 2.5 },
     });
     assert.equal(badInt.error, "client_schema_error");
     assert.equal(badInt.detail, "body.priority:int");
 
-    const badEnum = await BlindUI.api("POST /api/v1/messages", {
+    const badEnum = await Maat.api("POST /api/v1/messages", {
       body: { to: "a@b.com", subject: "hi", tags: ["a", "z"] },
     });
     assert.equal(badEnum.error, "client_schema_error");
     assert.equal(badEnum.detail, "body.tags[1]:enum");
 
     // missing_signer when auth=mailbox_sig and signer unset
-    const noSign = await BlindUI.api("POST /api/v1/messages", {
+    const noSign = await Maat.api("POST /api/v1/messages", {
       body: { to: "a@b.com", subject: "hi" },
     });
     assert.equal(noSign.ok, false);
@@ -1121,12 +1121,12 @@ async function runSuiteForBuild(label, filePath) {
 
     // Valid signed call with query params
     let signerArgs = null;
-    BlindUI.setSigner(async (method, canon, bodyText, authKind) => {
+    Maat.setSigner(async (method, canon, bodyText, authKind) => {
       signerArgs = { method, canon, bodyText, authKind };
       return { "X-Mailbox-Sig": "sig123" };
     });
 
-    const okRes = await BlindUI.api("POST ./api/v1/messages", {
+    const okRes = await Maat.api("POST ./api/v1/messages", {
       query: { limit: 10, skip: null, tag: "a b" },
       body: { to: "a@b.com", subject: "Hello", priority: 2, flag: true, tags: ["a"] },
     });
@@ -1142,7 +1142,7 @@ async function runSuiteForBuild(label, filePath) {
 
     // response_schema_error
     nextResp = { ok: true, status: 200, text: async () => JSON.stringify({ id: "m1", count: "wrong" }) };
-    const badRes = await BlindUI.api("POST /api/v1/messages", {
+    const badRes = await Maat.api("POST /api/v1/messages", {
       body: { to: "a@b.com", subject: "Hello" },
     });
     assert.equal(badRes.ok, false);
@@ -1151,13 +1151,13 @@ async function runSuiteForBuild(label, filePath) {
 
     // HTTP error with JSON error field vs plain text
     nextResp = { ok: false, status: 403, text: async () => JSON.stringify({ error: "forbidden_box" }) };
-    const err1 = await BlindUI.api("GET /api/v1/inbox");
+    const err1 = await Maat.api("GET /api/v1/inbox");
     assert.equal(err1.ok, false);
     assert.equal(err1.status, 403);
     assert.equal(err1.error, "forbidden_box");
 
     nextResp = { ok: false, status: 502, text: async () => "bad gateway" };
-    const err2 = await BlindUI.api("GET /api/v1/inbox");
+    const err2 = await Maat.api("GET /api/v1/inbox");
     assert.equal(err2.ok, false);
     assert.equal(err2.status, 502);
     assert.equal(err2.error, "http_502");
@@ -1165,7 +1165,7 @@ async function runSuiteForBuild(label, filePath) {
 
     // fetch_unavailable
     env.fetch = null;
-    const noFetch = await BlindUI.api("GET /api/v1/inbox");
+    const noFetch = await Maat.api("GET /api/v1/inbox");
     assert.equal(noFetch.ok, false);
     assert.equal(noFetch.error, "fetch_unavailable");
   });
@@ -1175,7 +1175,7 @@ async function runSuiteForBuild(label, filePath) {
     if (!blk) return null;
     let found = null;
     walkNodes(blk, (n) => {
-      if (!found && n.nodeType === 1 && (n.classList.contains("bui-nb-ed") || n.tagName === "textarea" || n.tagName === "hr")) {
+      if (!found && n.nodeType === 1 && (n.classList.contains("maat-nb-ed") || n.tagName === "textarea" || n.tagName === "hr")) {
         found = n;
       }
     });
@@ -1227,17 +1227,17 @@ async function runSuiteForBuild(label, filePath) {
   };
 
   await test(`${label}: notionEditor missing container & live block transforms (#, ##, ###, -, *, 1., >, fence, ---)`, () => {
-    assert.throws(() => BlindUI.notionEditor("no-such-container"), /blindui_missing_container/);
-    assert.throws(() => BlindUI.notionEditor(null), /blindui_missing_container/);
+    assert.throws(() => Maat.notionEditor("no-such-container"), /maat_missing_container/);
+    assert.throws(() => Maat.notionEditor(null), /maat_missing_container/);
 
-    const host = doc.register(BlindUI.h("div", { id: "ne-host-1" }));
-    const ed = BlindUI.notionEditor("ne-host-1", { placeholder: "Write here..." });
-    assert.equal(host.classList.contains("bui-notion"), true);
-    assert.equal(host.getAttribute("data-bui-mode"), "notion");
+    const host = doc.register(Maat.h("div", { id: "ne-host-1" }));
+    const ed = Maat.notionEditor("ne-host-1", { placeholder: "Write here..." });
+    assert.equal(host.classList.contains("maat-notion"), true);
+    assert.equal(host.getAttribute("data-maat-mode"), "notion");
     const initEd = findBlockEd(host, 0);
     assert.equal(initEd.getAttribute("contenteditable"), "true");
     assert.equal(initEd.getAttribute("data-placeholder"), "Write here...");
-    assert.equal(initEd.classList.contains("bui-nb-empty"), true);
+    assert.equal(initEd.classList.contains("maat-nb-empty"), true);
 
     const typeInto = (idx, text, caret = text.length) => {
       const el = findBlockEd(host, idx);
@@ -1308,8 +1308,8 @@ async function runSuiteForBuild(label, filePath) {
   });
 
   await test(`${label}: notionEditor TRUE as-you-type inline compile, ZWS Backspace, click-empty-space & paste XSS`, () => {
-    const host = doc.register(BlindUI.h("div", { id: "ne-host-2" }));
-    const ed = BlindUI.notionEditor(host, {
+    const host = doc.register(Maat.h("div", { id: "ne-host-2" }));
+    const ed = Maat.notionEditor(host, {
       value: "First **bold** *italic* `code` [docs](https://example.com/a)\n\nSecond paragraph",
     });
 
@@ -1335,20 +1335,20 @@ async function runSuiteForBuild(label, filePath) {
     assert.equal(linkEl.getAttribute("href"), "https://example.com/a");
     assert.equal(linkEl.getAttribute("rel"), "noopener noreferrer nofollow");
 
-    // Focus-to-edit sets bui-nb-focus and preserves sibling wrap1 DOM identity
+    // Focus-to-edit sets maat-nb-focus and preserves sibling wrap1 DOM identity
     ed0.focus();
-    assert.equal(wrap0.classList.contains("bui-nb-focus"), true);
+    assert.equal(wrap0.classList.contains("maat-nb-focus"), true);
     assert.equal(host.childNodes[0], wrap0);
     assert.equal(host.childNodes[1], wrap1);
 
     // Focusing block 1 blurs block 0 and focuses block 1
     ed1.focus();
-    assert.equal(wrap0.classList.contains("bui-nb-focus"), false);
-    assert.equal(wrap1.classList.contains("bui-nb-focus"), true);
+    assert.equal(wrap0.classList.contains("maat-nb-focus"), false);
+    assert.equal(wrap1.classList.contains("maat-nb-focus"), true);
 
     // Real-time char-by-char as-you-type falsifier (ZERO blur!)
-    const liveHost = doc.register(BlindUI.h("div", { id: "ne-host-live" }));
-    const liveEd = BlindUI.notionEditor(liveHost, { placeholder: "Write here..." });
+    const liveHost = doc.register(Maat.h("div", { id: "ne-host-live" }));
+    const liveEd = Maat.notionEditor(liveHost, { placeholder: "Write here..." });
     liveEd.focus();
     const pEd = findBlockEd(liveHost, 0);
     assert.equal(doc.activeElement, pEd);
@@ -1430,8 +1430,8 @@ async function runSuiteForBuild(label, filePath) {
     assert.equal(rAfterBs.startOffset, 4);
 
     // Click empty space on non-empty doc appends & focuses one idempotent phantom paragraph
-    const clickHost = doc.register(BlindUI.h("div", { id: "ne-host-click" }));
-    const clickEd = BlindUI.notionEditor(clickHost, { value: "Top block" });
+    const clickHost = doc.register(Maat.h("div", { id: "ne-host-click" }));
+    const clickEd = Maat.notionEditor(clickHost, { value: "Top block" });
     assert.equal(clickHost.childNodes.length, 1);
     clickHost.dispatchEvent({ type: "click", target: clickHost });
     assert.equal(clickHost.childNodes.length, 2);
@@ -1448,8 +1448,8 @@ async function runSuiteForBuild(label, filePath) {
     assert.equal(clickEd.getMarkdown(), "Top block\n\nSecond block");
 
     // Click further down with real clientY + getBoundingClientRect places caret vertically where clicked
-    const yHost = doc.register(BlindUI.h("div", { id: "ne-host-click-y" }));
-    const yEd = BlindUI.notionEditor(yHost, { value: "Top block" });
+    const yHost = doc.register(Maat.h("div", { id: "ne-host-click-y" }));
+    const yEd = Maat.notionEditor(yHost, { value: "Top block" });
     yHost.childNodes[0].getBoundingClientRect = () => ({ top: 100, bottom: 128, height: 28 });
     // dy = 250 - 128 = 122, stride = 28, ex = 1 + floor(122 / 28) = 5 new blocks -> 6 total (row 5)
     yHost.dispatchEvent({ type: "click", target: yHost, clientY: 250 });
@@ -1475,8 +1475,8 @@ async function runSuiteForBuild(label, filePath) {
     assert.equal(yEd.getMarkdown(), "Top block\n\n\n\n\n\n\n\nBottom line");
 
     // Empty-doc row 1 click has zero dead zone, and +150px focusAtPoint lands on row >= 4 (!= 0)
-    const emptyHost = doc.register(BlindUI.h("div", { id: "ne-host-click-empty" }));
-    const emptyEd = BlindUI.notionEditor(emptyHost, { value: "" });
+    const emptyHost = doc.register(Maat.h("div", { id: "ne-host-click-empty" }));
+    const emptyEd = Maat.notionEditor(emptyHost, { value: "" });
     emptyHost.childNodes[0].getBoundingClientRect = () => ({ top: 16, bottom: 44, height: 28 });
     emptyHost.dispatchEvent({ type: "click", target: emptyHost, clientY: 48 });
     assert.equal(emptyHost.childNodes.length, 2);
@@ -1494,11 +1494,11 @@ async function runSuiteForBuild(label, filePath) {
     assert.equal(findBlockEd(emptyHost, lowerRow).textContent, "Hello from lower body");
 
     // 4px margin gap click between row 1 and row 2 focuses row 1 (never falls through to bottom)
-    const gapHost = doc.register(BlindUI.h("div", { id: "ne-host-click-gap" }));
+    const gapHost = doc.register(Maat.h("div", { id: "ne-host-click-gap" }));
     const prevGcs = env.getComputedStyle;
     env.getComputedStyle = () => ({ marginBottom: "4px", lineHeight: "24px", paddingTop: "2px", paddingBottom: "2px", minHeight: "28px" });
     try {
-      const gapEd = BlindUI.notionEditor(gapHost, { value: "Row 0\n\nRow 1\n\nRow 2" });
+      const gapEd = Maat.notionEditor(gapHost, { value: "Row 0\n\nRow 1\n\nRow 2" });
       gapHost.childNodes[0].getBoundingClientRect = () => ({ top: 16, bottom: 44, height: 28 });
       gapHost.childNodes[1].getBoundingClientRect = () => ({ top: 48, bottom: 76, height: 28 });
       gapHost.childNodes[2].getBoundingClientRect = () => ({ top: 80, bottom: 108, height: 28 });
@@ -1511,16 +1511,16 @@ async function runSuiteForBuild(label, filePath) {
     }
 
     // Extreme clientY caps appended blocks at default maxRows=40 (41 total blocks)
-    const capHost = doc.register(BlindUI.h("div", { id: "ne-host-click-cap" }));
-    BlindUI.notionEditor(capHost, { value: "" });
+    const capHost = doc.register(Maat.h("div", { id: "ne-host-click-cap" }));
+    Maat.notionEditor(capHost, { value: "" });
     capHost.childNodes[0].getBoundingClientRect = () => ({ top: 50, bottom: 78, height: 28 });
     capHost.dispatchEvent({ type: "click", target: capHost, clientY: 5000 });
     assert.equal(capHost.childNodes.length, 41);
     assert.equal(doc.activeElement, findBlockEd(capHost, 40));
 
     // Single-line paste XSS falsifier: <img onerror> and [bad](javascript:alert(1))
-    const pasteHost = doc.register(BlindUI.h("div", { id: "ne-host-paste" }));
-    const pasteEd = BlindUI.notionEditor(pasteHost);
+    const pasteHost = doc.register(Maat.h("div", { id: "ne-host-paste" }));
+    const pasteEd = Maat.notionEditor(pasteHost);
     pasteEd.focus();
     const pPaste = findBlockEd(pasteHost, 0);
     const evImgPaste = {
@@ -1554,8 +1554,8 @@ async function runSuiteForBuild(label, filePath) {
   });
 
   await test(`${label}: notionEditor keyboard ergonomics (Enter, lists, code, Backspace, Arrows, Escape, shortcuts, paste)`, () => {
-    const host = doc.register(BlindUI.h("div", { id: "ne-host-3" }));
-    const ed = BlindUI.notionEditor(host, { value: "HelloWorld" });
+    const host = doc.register(Maat.h("div", { id: "ne-host-3" }));
+    const ed = Maat.notionEditor(host, { value: "HelloWorld" });
 
     // Enter splits paragraph at caret
     ed.focus();
@@ -1754,14 +1754,14 @@ async function runSuiteForBuild(label, filePath) {
     el = findBlockEd(host, 0);
     setSel(el.firstChild, 3);
     el.dispatchEvent({ type: "keydown", key: "ArrowDown" });
-    assert.equal(host.childNodes[1].classList.contains("bui-nb-focus"), true);
+    assert.equal(host.childNodes[1].classList.contains("maat-nb-focus"), true);
     el = findBlockEd(host, 1);
     setSel(el.firstChild, 0);
     el.dispatchEvent({ type: "keydown", key: "ArrowUp" });
-    assert.equal(host.childNodes[0].classList.contains("bui-nb-focus"), true);
+    assert.equal(host.childNodes[0].classList.contains("maat-nb-focus"), true);
     el = findBlockEd(host, 0);
     el.dispatchEvent({ type: "keydown", key: "Escape" });
-    assert.equal(host.childNodes[0].classList.contains("bui-nb-focus"), false);
+    assert.equal(host.childNodes[0].classList.contains("maat-nb-focus"), false);
     assert.equal(el.focused, false);
 
     // Inline keyboard shortcuts Ctrl+B / Cmd+I / Ctrl+K
@@ -1804,10 +1804,10 @@ async function runSuiteForBuild(label, filePath) {
   });
 
   await test(`${label}: notionEditor applyFormat across blur, textarea sync, setRawMode, onChange, getBlocks & readOnly`, () => {
-    const host = doc.register(BlindUI.h("div", { id: "ne-host-4" }));
-    const backingTa = doc.register(BlindUI.h("textarea", { id: "ne-ta-4", value: "alpha" }));
+    const host = doc.register(Maat.h("div", { id: "ne-host-4" }));
+    const backingTa = doc.register(Maat.h("textarea", { id: "ne-ta-4", value: "alpha" }));
     const changes = [];
-    const ed = BlindUI.notionEditor("ne-host-4", {
+    const ed = Maat.notionEditor("ne-host-4", {
       textareaId: "ne-ta-4",
       onChange: (mdText) => changes.push(mdText),
     });
@@ -1826,7 +1826,7 @@ async function runSuiteForBuild(label, filePath) {
     const ed0 = findBlockEd(host, 0);
     setSel(ed0.firstChild, 0, ed0.firstChild, 5);
     ed0.blur();
-    assert.equal(host.childNodes[0].classList.contains("bui-nb-focus"), false);
+    assert.equal(host.childNodes[0].classList.contains("maat-nb-focus"), false);
 
     ed.applyFormat("bold");
     assert.equal(ed.getMarkdown(), "**alpha**");
@@ -1890,7 +1890,7 @@ async function runSuiteForBuild(label, filePath) {
     // Toggle raw mode with backing textarea: shows backingTa, hides host, syncs edits back on exit
     assert.equal(ed.setRawMode(true), true);
     assert.equal(ed.isRawMode(), true);
-    assert.equal(host.getAttribute("data-bui-mode"), "raw");
+    assert.equal(host.getAttribute("data-maat-mode"), "raw");
     assert.equal(host.style.display, "none");
     assert.equal(backingTa.style.display, "");
     backingTa.value = "## Raw Edit\n\n- From raw";
@@ -1899,7 +1899,7 @@ async function runSuiteForBuild(label, filePath) {
 
     assert.equal(ed.setRawMode(false), false);
     assert.equal(ed.isRawMode(), false);
-    assert.equal(host.getAttribute("data-bui-mode"), "notion");
+    assert.equal(host.getAttribute("data-maat-mode"), "notion");
     assert.equal(host.style.display, "");
     assert.equal(backingTa.style.display, "none");
     assert.deepEqual(
@@ -1908,8 +1908,8 @@ async function runSuiteForBuild(label, filePath) {
     );
 
     // Standalone setRawMode(true) without backing textarea creates internal raw textarea inside container
-    const soloHost = doc.register(BlindUI.h("div", { id: "ne-solo" }));
-    const soloEd = BlindUI.notionEditor(soloHost, { value: "# Solo" });
+    const soloHost = doc.register(Maat.h("div", { id: "ne-solo" }));
+    const soloEd = Maat.notionEditor(soloHost, { value: "# Solo" });
     soloEd.setRawMode(true);
     const rawTa = soloHost.childNodes[0];
     assert.equal(rawTa.tagName, "textarea");
@@ -1921,21 +1921,21 @@ async function runSuiteForBuild(label, filePath) {
     assert.equal(soloEd.getBlocks()[0].type, "bq");
 
     // readOnly mode blocks click/focus/applyFormat mutations and renders <pre><code> without contenteditable
-    const roHost = doc.register(BlindUI.h("div", { id: "ne-ro" }));
-    const roEd = BlindUI.notionEditor(roHost, { value: "Locked\n\n```py\nprint(1)\n```", readOnly: true });
+    const roHost = doc.register(Maat.h("div", { id: "ne-ro" }));
+    const roEd = Maat.notionEditor(roHost, { value: "Locked\n\n```py\nprint(1)\n```", readOnly: true });
     assert.equal(findBlockEd(roHost, 0).getAttribute("contenteditable"), null);
     assert.equal(roHost.childNodes[1].childNodes[0].tagName, "pre");
     roHost.dispatchEvent({ type: "click", target: roHost });
     roEd.focus();
     roEd.applyFormat("bold");
-    assert.equal(roHost.childNodes[0].classList.contains("bui-nb-focus"), false);
+    assert.equal(roHost.childNodes[0].classList.contains("maat-nb-focus"), false);
     assert.equal(roEd.getMarkdown(), "Locked\n\n```py\nprint(1)\n```");
     assert.ok(changes.length >= 3);
   });
 
   await test(`${label}: notionEditor lossless getMarkdown/setMarkdown roundtrip & XSS payload neutralization`, () => {
-    const host = doc.register(BlindUI.h("div", { id: "ne-host-5" }));
-    const ed = BlindUI.notionEditor(host);
+    const host = doc.register(Maat.h("div", { id: "ne-host-5" }));
+    const ed = Maat.notionEditor(host);
 
     // Lossless bit-exact roundtrip across tricky whitespace, CRLF, fences, headings, and lists
     const roundtripCases = [
@@ -1992,29 +1992,29 @@ async function runSuiteForBuild(label, filePath) {
   });
 }
 
-await runSuiteForBuild("blindui.js", SRC_PATH);
-await runSuiteForBuild("blindui.min.js", MIN_PATH);
+await runSuiteForBuild("maat.js", SRC_PATH);
+await runSuiteForBuild("maat.min.js", MIN_PATH);
 
 // Cross-build parity: identical serialized Markdown & DOM trees on both builds.
-await test("parity: blindui.js === blindui.min.js output on complex Markdown", () => {
-  const srcB = loadBundle(SRC_PATH).BlindUI;
-  const minB = loadBundle(MIN_PATH).BlindUI;
+await test("parity: maat.js === maat.min.js output on complex Markdown", () => {
+  const srcB = loadBundle(SRC_PATH).Maat;
+  const minB = loadBundle(MIN_PATH).Maat;
   const sample = "# Title\n\n**bold** *em* `code` [ok](https://example.com/a(b))\n\n- a\n  1. b\n> quote\n\n---\n![noimg](https://example.com/x.png)";
   assert.equal(serializeNode(srcB.md(sample)), serializeNode(minB.md(sample)));
 });
 
-await test("parity: blindui.js === blindui.min.js notionEditor DOM & Markdown output", () => {
+await test("parity: maat.js === maat.min.js notionEditor DOM & Markdown output", () => {
   const srcL = loadBundle(SRC_PATH);
   const minL = loadBundle(MIN_PATH);
-  const sHost = srcL.doc.register(srcL.BlindUI.h("div", { id: "p-host" }));
-  const mHost = minL.doc.register(minL.BlindUI.h("div", { id: "p-host" }));
+  const sHost = srcL.doc.register(srcL.Maat.h("div", { id: "p-host" }));
+  const mHost = minL.doc.register(minL.Maat.h("div", { id: "p-host" }));
   const sample = "# Title\n\nBody **bold** [link](https://example.com/x)\n\n- one\n* two\n\n1. first\n\n> quote\n\n```js\nlet n = 1;\n```\n\n---";
-  const sEd = srcL.BlindUI.notionEditor(sHost, { value: sample });
-  const mEd = minL.BlindUI.notionEditor(mHost, { value: sample });
+  const sEd = srcL.Maat.notionEditor(sHost, { value: sample });
+  const mEd = minL.Maat.notionEditor(mHost, { value: sample });
   assert.equal(sEd.getMarkdown(), sample);
   assert.equal(mEd.getMarkdown(), sample);
   assert.deepEqual(JSON.parse(JSON.stringify(sEd.getBlocks())), JSON.parse(JSON.stringify(mEd.getBlocks())));
   assert.equal(serializeNode(sHost), serializeNode(mHost));
 });
 
-console.log(`PASS: ${passed} BlindUI Node v22 test suites passed (blindui.js + blindui.min.js).`);
+console.log(`PASS: ${passed} Maat Node v22 test suites passed (maat.js + maat.min.js).`);

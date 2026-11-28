@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Maat Static Validator (MAAT-01 .. MAAT-16, compatible with BUI-01 .. BUI-11).
+Maat Static Validator (MAAT-01 .. MAAT-16).
 
 Zero external dependencies (Python 3 stdlib + sibling build_maat.py only).
 Never executes target server/UI Python modules; uses ast.parse() and HTMLParser exclusively.
@@ -24,7 +24,7 @@ _HERE = Path(__file__).resolve().parent
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
-import build_maat as build_blindui  # noqa: E402
+import build_maat  # noqa: E402
 
 # Hex-decoded vendor trademark patterns so this repo has 0 raw literal hits.
 _VENDOR_HEX_COMBO: Tuple[str, ...] = tuple(
@@ -48,8 +48,6 @@ _CSS_EXTERNAL_IMPORT_RE = re.compile(
 _VENDOR_JS_BASENAMES = frozenset({
     "maat.js", "maat.min.js", "maat-kit.js", "maat-kit.min.js",
     "maat-layout-lint.js", "maat-layout-lint.min.js",
-    "blindui.js", "blindui.min.js", "blindui-kit.js", "blindui-kit.min.js",
-    "blindui-layout-lint.js", "blindui-layout-lint.min.js",
 })
 
 # Dynamically constructed needles so this file never carries raw forbidden sink literals.
@@ -109,8 +107,8 @@ _MAIL_ADMIN_FLOW_FNS = frozenset({
     "registerMailboxFlow", "zkRegisterFlow", "sendCompose",
 })
 _HTTP_METHODS = frozenset({"GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"})
-_BLINDUI_ROUTE_COMMENT_RE = re.compile(
-    r"#\s*(?:maat|blindui)-route\s*:\s*(GET|POST|PUT|DELETE|PATCH)\s+(/\S*)",
+_MAAT_ROUTE_COMMENT_RE = re.compile(
+    r"#\s*maat-route\s*:\s*(GET|POST|PUT|DELETE|PATCH)\s+(/\S*)",
     re.IGNORECASE,
 )
 
@@ -459,7 +457,7 @@ class _DomInspector(HTMLParser):
                 or (t == "button" and input_type in ("", "submit"))
             )
             static_opt = (
-                attr_map.get("data-blindui-static", "").strip().lower() == "true"
+                attr_map.get("data-maat-static", "").strip().lower() == "true"
                 or attr_map.get("data-maat-static", "").strip().lower() == "true"
             )
             self.controls.append({
@@ -531,15 +529,15 @@ def _adding_finding(
     findings.append(item)
 
 
-def _check_bui_01(
+def _check_maat_01(
     html: str,
     dom: _DomInspector,
     tokenized_scripts: List[Tuple[Dict[str, Any], List[Tuple[str, str, bool]]]],
     findings: List[Dict[str, str]],
 ) -> None:
-    """BUI-01: Zero XSS sinks across HTML attributes, JS AST/tokens, and raw HTML."""
+    """MAAT-01: Zero XSS sinks across HTML attributes, JS AST/tokens, and raw HTML."""
     for item in dom.xss_findings:
-        _adding_finding(findings, "BUI-01", f"HTML sink: {item}")
+        _adding_finding(findings, "MAAT-01", f"HTML sink: {item}")
 
     for sc, toks in tokenized_scripts:
         idx_lbl = f"script[{sc['index']}]@L{sc['line']}"
@@ -551,36 +549,36 @@ def _check_bui_01(
             next_k, next_v = (toks[i + 1][0], toks[i + 1][1]) if i + 1 < n else ("", "")
             if k == "ident" and prev_k == "punct" and prev_v in (".", "?."):
                 if v in (_SINK_INNER_HTML, _SINK_OUTER_HTML, _SINK_INSERT_ADJ_HTML, "srcdoc"):
-                    _adding_finding(findings, "BUI-01", f"{idx_lbl}: disallowed DOM sink property .{v}")
+                    _adding_finding(findings, "MAAT-01", f"{idx_lbl}: disallowed DOM sink property .{v}")
                 elif v in ("write", "writeln") and i >= 2 and toks[i - 2][0] == "ident" and toks[i - 2][1] == "document":
-                    _adding_finding(findings, "BUI-01", f"{idx_lbl}: disallowed document.{v}() call")
+                    _adding_finding(findings, "MAAT-01", f"{idx_lbl}: disallowed document.{v}() call")
             elif k == "ident" and v == _SINK_EVAL_NAME and next_k == "punct" and next_v == "(" and prev_v not in (".", "?."):
-                _adding_finding(findings, "BUI-01", f"{idx_lbl}: disallowed dynamic {_SINK_EVAL_NAME}() call")
+                _adding_finding(findings, "MAAT-01", f"{idx_lbl}: disallowed dynamic {_SINK_EVAL_NAME}() call")
             elif k == "ident" and v == _SINK_FUNC_CTOR and prev_k == "ident" and prev_v == "new":
-                _adding_finding(findings, "BUI-01", f"{idx_lbl}: disallowed new {_SINK_FUNC_CTOR} constructor")
+                _adding_finding(findings, "MAAT-01", f"{idx_lbl}: disallowed new {_SINK_FUNC_CTOR} constructor")
             elif k == "ident" and v in ("setTimeout", "setInterval") and next_k == "punct" and next_v == "(":
                 if prev_v not in (".", "?.") or (i >= 2 and toks[i - 2][1] in ("window", "globalThis")):
                     if i + 2 < n and toks[i + 2][0] in ("str", "tmpl"):
-                        _adding_finding(findings, "BUI-01", f"{idx_lbl}: string-eval {v}() call")
+                        _adding_finding(findings, "MAAT-01", f"{idx_lbl}: string-eval {v}() call")
             elif k == "ident" and v == "DOMParser":
                 saw_dom_parser = True
             elif k in ("str", "tmpl") and "text/html" in v.lower():
                 saw_text_html = True
         if saw_dom_parser and saw_text_html:
-            _adding_finding(findings, "BUI-01", f"{idx_lbl}: DOMParser paired with text/html literal")
+            _adding_finding(findings, "MAAT-01", f"{idx_lbl}: DOMParser paired with text/html literal")
 
     # Raw HTML scan (case-insensitive) for forbidden sink substrings.
     html_low = html.lower()
     for needle in (_SINK_INNER_HTML, _SINK_OUTER_HTML, _SINK_INSERT_ADJ_HTML, _SINK_DOC_WRITE, _SINK_DOC_WRITELN):
         if needle.lower() in html_low:
-            _adding_finding(findings, "BUI-01", f"Raw HTML contains forbidden sink literal ({needle})")
+            _adding_finding(findings, "MAAT-01", f"Raw HTML contains forbidden sink literal ({needle})")
 
 
-def _check_bui_02(
+def _check_maat_02(
     tokenized_scripts: List[Tuple[Dict[str, Any], List[Tuple[str, str, bool]]]],
     findings: List[Dict[str, str]],
 ) -> None:
-    """BUI-02: Zero duplicate hoisted JS function declarations at depth <= 1 in the same scope."""
+    """MAAT-02: Zero duplicate hoisted JS function declarations at depth <= 1 in the same scope."""
     expr_prev_punct = frozenset({"=", "(", "[", ":", ",", "?", "&&", "||", "!", "+", "-", "=>"})
     expr_prev_ident = frozenset({"return", "throw", "yield", "await", "new", "typeof", "void", "delete"})
 
@@ -616,27 +614,27 @@ def _check_bui_02(
                 fn_name = toks[i + 1][1]
                 key = (scope_stack[-1], fn_name)
                 if key in seen:
-                    _adding_finding(findings, "BUI-02", f"{idx_lbl}: duplicate hoisted function '{fn_name}'")
+                    _adding_finding(findings, "MAAT-02", f"{idx_lbl}: duplicate hoisted function '{fn_name}'")
                 else:
                     seen[key] = i
 
 
-def _check_bui_03(
+def _check_maat_03(
     scripts: List[Dict[str, Any]],
-    blindui_path: Optional[Path],
+    maat_path: Optional[Path],
     findings: List[Dict[str, str]],
 ) -> None:
-    """BUI-03: JS syntax validation via node --check on every JS <script> block (+ --blindui)."""
+    """MAAT-03: JS syntax validation via node --check on every JS <script> block (+ --maat)."""
     for sc in scripts:
         if not sc["is_js"] or not sc["body"].strip():
             continue
-        errs = build_blindui.run_node_check(sc["body"], f"script[{sc['index']}]@L{sc['line']}", require_node=True)
+        errs = build_maat.run_node_check(sc["body"], f"script[{sc['index']}]@L{sc['line']}", require_node=True)
         for err in errs:
-            _adding_finding(findings, "BUI-03", err)
-    if blindui_path is not None and blindui_path.is_file():
-        errs = build_blindui.run_node_check(blindui_path.read_text("utf-8", errors="replace"), blindui_path.name, require_node=True)
+            _adding_finding(findings, "MAAT-03", err)
+    if maat_path is not None and maat_path.is_file():
+        errs = build_maat.run_node_check(maat_path.read_text("utf-8", errors="replace"), maat_path.name, require_node=True)
         for err in errs:
-            _adding_finding(findings, "BUI-03", err)
+            _adding_finding(findings, "MAAT-03", err)
 
 
 def _split_call_args(tokens: List[Tuple[str, str, bool]], open_paren_idx: int) -> Tuple[List[List[Tuple[str, str, bool]]], int]:
@@ -669,12 +667,12 @@ def _split_call_args(tokens: List[Tuple[str, str, bool]], open_paren_idx: int) -
     return args, i
 
 
-def _check_bui_04(
+def _check_maat_04(
     dom: _DomInspector,
     tokenized_scripts: List[Tuple[Dict[str, Any], List[Tuple[str, str, bool]]]],
     findings: List[Dict[str, str]],
 ) -> None:
-    """BUI-04: HTML button/form ID wiring coverage + BlindUI.bindAction reverse check."""
+    """MAAT-04: HTML button/form ID wiring coverage + Maat.bindAction reverse check."""
     literal_strings: Set[str] = set()
     selector_strings: List[str] = []
     bind_action_ids: List[Tuple[str, str]] = []
@@ -735,11 +733,11 @@ def _check_bui_04(
             if covered_by_sel:
                 break
         if not covered_by_sel:
-            _adding_finding(findings, "BUI-04", f"Unwired HTML control <{ctrl['tag']} id={cid!r}> has no JS handler/selector reference")
+            _adding_finding(findings, "MAAT-04", f"Unwired HTML control <{ctrl['tag']} id={cid!r}> has no JS handler/selector reference")
 
     for lbl, bid in bind_action_ids:
         if bid not in dom.all_ids:
-            _adding_finding(findings, "BUI-04", f"{lbl}: bindAction({bid!r}) references missing HTML id")
+            _adding_finding(findings, "MAAT-04", f"{lbl}: bindAction({bid!r}) references missing HTML id")
 
 
 def _collect_js_string_consts(toks: List[Tuple[str, str, bool]]) -> Dict[str, str]:
@@ -902,7 +900,7 @@ def _extract_method_from_opts(opts_toks: List[Tuple[str, str, bool]]) -> Optiona
 def _normalize_js_route(method: str, raw_url: str) -> Optional[Tuple[str, str]]:
     """Normalize (method, raw_url) to canonical (METHOD, /path/with/{param})."""
     u = raw_url.strip()
-    # Handle BlindUI.api("POST /api/...") embedded method prefix
+    # Handle Maat.api("POST /api/...") embedded method prefix
     parts = u.split(" ", 1)
     if len(parts) == 2 and parts[0].upper() in _HTTP_METHODS:
         method = parts[0].upper()
@@ -943,7 +941,7 @@ def extract_js_routes(tokenized_scripts: List[Tuple[Dict[str, Any], List[Tuple[s
                 if prev_v not in (".", "?.") or (i >= 2 and toks[i - 2][1] in ("window", "globalThis")):
                     caller = v
                     open_idx = i + 1
-            elif v == "api" and i >= 2 and toks[i - 1][1] == "." and toks[i - 2][1] in ("BlindUI", "Maat") and i + 1 < n and toks[i + 1][1] == "(":
+            elif v == "api" and i >= 2 and toks[i - 1][1] == "." and toks[i - 2][1] in ("Maat",) and i + 1 < n and toks[i + 1][1] == "(":
                 caller = toks[i - 2][1] + ".api"
                 open_idx = i + 1
 
@@ -1036,7 +1034,7 @@ class _ServerRouteSet:
         dummy_b = js_path.replace("{param}", "123456")
         js_segs = [s for s in js_path.split("/") if s]
 
-        # Exact-template comparison (if server exact route contains {param} via blindui-route comment)
+        # Exact-template comparison (if server exact route contains {param} via maat-route comment)
         for ex in self.exact.get(method, ()):
             if "{" in ex:
                 ex_segs = [s for s in ex.split("/") if s]
@@ -1201,8 +1199,8 @@ def extract_server_routes(server_path: Path) -> Tuple[Optional[_ServerRouteSet],
         return None, f"Failed to AST-parse server Python file {server_path}: {exc}"
 
     routes = _ServerRouteSet()
-    # 1. Explicit # blindui-route: METHOD /pattern comments
-    for m in _BLINDUI_ROUTE_COMMENT_RE.finditer(src):
+    # 1. Explicit # maat-route: METHOD /pattern comments
+    for m in _MAAT_ROUTE_COMMENT_RE.finditer(src):
         routes.add_exact(m.group(1).upper(), m.group(2))
 
     # 2. Module-level (and nested) re.compile(...) definitions
@@ -1263,14 +1261,14 @@ def extract_server_routes(server_path: Path) -> Tuple[Optional[_ServerRouteSet],
     return routes, None
 
 
-def _check_bui_05(
+def _check_maat_05(
     tokenized_scripts: List[Tuple[Dict[str, Any], List[Tuple[str, str, bool]]]],
     server_routes: _ServerRouteSet,
     surface: str,
     sso_routes: Optional[_ServerRouteSet],
     findings: List[Dict[str, str]],
 ) -> None:
-    """BUI-05: Elysia-style JS-to-Server Route Parity."""
+    """MAAT-05: Elysia-style JS-to-Server Route Parity."""
     js_routes = extract_js_routes(tokenized_scripts)
     for method, path, lbl in js_routes:
         if surface in ("sign", "social", "finance", "developers", "live", "call") and path.startswith("/mail/api/v1/auth/"):
@@ -1282,7 +1280,7 @@ def _check_bui_05(
                 continue
         if server_routes.matches(method, path):
             continue
-        _adding_finding(findings, "BUI-05", f"{lbl}: JS route '{method} {path}' has no matching server route")
+        _adding_finding(findings, "MAAT-05", f"{lbl}: JS route '{method} {path}' has no matching server route")
 
 
 def _scan_jargon_text(text: str, source_lbl: str, findings: List[Dict[str, str]], strip_dkim: bool = False) -> None:
@@ -1291,15 +1289,15 @@ def _scan_jargon_text(text: str, source_lbl: str, findings: List[Dict[str, str]]
         flags = 0 if label in _JARGON_CASE_SENSITIVE else re.IGNORECASE
         m = re.search(pat, filtered, flags=flags)
         if m:
-            _adding_finding(findings, "BUI-06", f"{source_lbl}: crypto/programmer jargon '{label}' matched {m.group(0)!r}")
+            _adding_finding(findings, "MAAT-06", f"{source_lbl}: crypto/programmer jargon '{label}' matched {m.group(0)!r}")
 
 
-def _check_bui_06(
+def _check_maat_06(
     dom: _DomInspector,
     tokenized_scripts: List[Tuple[Dict[str, Any], List[Tuple[str, str, bool]]]],
     findings: List[Dict[str, str]],
 ) -> None:
-    """BUI-06: Zero raw crypto/programmer jargon in visible HTML text and JS dialog/toast strings."""
+    """MAAT-06: Zero raw crypto/programmer jargon in visible HTML text and JS dialog/toast strings."""
     visible_text = "\n".join(dom.visible_chunks)
     _scan_jargon_text(visible_text, "HTML visible text", findings, strip_dkim=True)
 
@@ -1317,8 +1315,8 @@ def _check_bui_06(
                             _scan_jargon_text(av[1:-1], f"{idx_lbl}:{v}()", findings, strip_dkim=True)
 
 
-def _check_bui_07(paths: Sequence[Tuple[str, Path]], findings: List[Dict[str, str]]) -> None:
-    """BUI-07: 100% 7-bit ASCII and zero dot-clamp calls across --ui, --server, --blindui."""
+def _check_maat_07(paths: Sequence[Tuple[str, Path]], findings: List[Dict[str, str]]) -> None:
+    """MAAT-07: 100% 7-bit ASCII and zero dot-clamp calls across --ui, --server, --maat."""
     seen_real: Set[Path] = set()
     for lbl, p in paths:
         if not p.is_file():
@@ -1330,10 +1328,10 @@ def _check_bui_07(paths: Sequence[Tuple[str, Path]], findings: List[Dict[str, st
         raw = p.read_bytes()
         non_ascii = sum(1 for b in raw if b > 0x7F)
         if non_ascii > 0:
-            _adding_finding(findings, "BUI-07", f"{lbl} ({p.name}): found {non_ascii} non-ASCII byte(s)")
+            _adding_finding(findings, "MAAT-07", f"{lbl} ({p.name}): found {non_ascii} non-ASCII byte(s)")
         text = raw.decode("utf-8", errors="replace")
         if _CLAMP_RE.search(text):
-            _adding_finding(findings, "BUI-07", f"{lbl} ({p.name}): forbidden dot-clamp call detected")
+            _adding_finding(findings, "MAAT-07", f"{lbl} ({p.name}): forbidden dot-clamp call detected")
 
 
 def _extract_js_function_body(toks: List[Tuple[str, str, bool]], fn_name: str) -> List[Tuple[str, str, bool]]:
@@ -1359,22 +1357,22 @@ def _extract_js_function_body(toks: List[Tuple[str, str, bool]], fn_name: str) -
     return []
 
 
-def _check_bui_08(
+def _check_maat_08(
     surface: str,
     html: str,
     dom: _DomInspector,
     tokenized_scripts: List[Tuple[Dict[str, Any], List[Tuple[str, str, bool]]]],
     findings: List[Dict[str, str]],
 ) -> None:
-    """BUI-08: Mail Admin-Key exposure check (active ONLY when --surface == 'mail')."""
+    """MAAT-08: Mail Admin-Key exposure check (active ONLY when --surface == 'mail')."""
     if surface != "mail":
         return
     for bad_id in ("mb-admin-key", "modal-mb-admin-key", "cmp-api-key"):
         if bad_id in dom.all_ids or bad_id in html:
-            _adding_finding(findings, "BUI-08", f"Mail HTML exposes forbidden admin-key control/identifier '{bad_id}'")
+            _adding_finding(findings, "MAAT-08", f"Mail HTML exposes forbidden admin-key control/identifier '{bad_id}'")
     visible_text = "\n".join(dom.visible_chunks)
     if re.search(r"\badmin\s+key\b", visible_text, re.IGNORECASE):
-        _adding_finding(findings, "BUI-08", "Mail visible HTML contains 'Admin Key' exposure")
+        _adding_finding(findings, "MAAT-08", "Mail visible HTML contains 'Admin Key' exposure")
 
     for sc, toks in tokenized_scripts:
         idx_lbl = f"script[{sc['index']}]@L{sc['line']}"
@@ -1382,62 +1380,62 @@ def _check_bui_08(
             body = _extract_js_function_body(toks, fn_name)
             for tk, tv, _ in body:
                 if tk in ("str", "tmpl") and "x-api-key" in tv.lower():
-                    _adding_finding(findings, "BUI-08", f"{idx_lbl}: {fn_name}() assembles X-API-Key header")
+                    _adding_finding(findings, "MAAT-08", f"{idx_lbl}: {fn_name}() assembles X-API-Key header")
                     break
 
 
-def _check_bui_09(
-    blindui_path: Optional[Path],
+def _check_maat_09(
+    maat_path: Optional[Path],
     ui_path: Path,
     server_path: Optional[Path],
     findings: List[Dict[str, str]],
 ) -> None:
-    """BUI-09 / MAAT-09: Bundle budget (< 28672 B), deterministic build parity, and vendored SHA-256 parity."""
-    if blindui_path is None:
+    """MAAT-09: Bundle budget (< 28672 B), deterministic build parity, and vendored SHA-256 parity."""
+    if maat_path is None:
         return
-    if not blindui_path.is_file():
-        _adding_finding(findings, "BUI-09", f"--blindui/--maat target not found: {blindui_path}")
+    if not maat_path.is_file():
+        _adding_finding(findings, "MAAT-09", f"--maat/--maat target not found: {maat_path}")
         return
-    raw = blindui_path.read_bytes()
-    if len(raw) >= build_blindui.MAX_BUNDLE_BYTES:
+    raw = maat_path.read_bytes()
+    if len(raw) >= build_maat.MAX_BUNDLE_BYTES:
         _adding_finding(
             findings,
-            "BUI-09",
-            f"{blindui_path.name} size {len(raw)} B >= budget {build_blindui.MAX_BUNDLE_BYTES} B",
+            "MAAT-09",
+            f"{maat_path.name} size {len(raw)} B >= budget {build_maat.MAX_BUNDLE_BYTES} B",
         )
     src_candidate: Optional[Path] = None
-    for cand_name in ("maat.js", "blindui.js"):
-        c = blindui_path.with_name(cand_name)
+    for cand_name in ("maat.js", "maat.js"):
+        c = maat_path.with_name(cand_name)
         if c.is_file():
             src_candidate = c
             break
     if src_candidate is None:
-        for cand_name in ("maat.js", "blindui.js"):
+        for cand_name in ("maat.js", "maat.js"):
             c = _HERE / cand_name
             if c.is_file():
                 src_candidate = c
                 break
     if src_candidate is not None and src_candidate.is_file():
-        res = build_blindui.build_and_verify(
+        res = build_maat.build_and_verify(
             src_path=src_candidate,
-            out_path=blindui_path,
+            out_path=maat_path,
             check_only=True,
             require_node=True,
         )
         if not res["ok"]:
             for err in res["errors"]:
-                _adding_finding(findings, "BUI-09", f"build_and_verify: {err}")
+                _adding_finding(findings, "MAAT-09", f"build_and_verify: {err}")
     else:
-        for err in build_blindui.validate_bundle_text(raw.decode("utf-8", errors="replace"), blindui_path.name, enforce_size=True):
-            _adding_finding(findings, "BUI-09", err)
+        for err in build_maat.validate_bundle_text(raw.decode("utf-8", errors="replace"), maat_path.name, enforce_size=True):
+            _adding_finding(findings, "MAAT-09", err)
 
     expected_sha = hashlib.sha256(raw).hexdigest()
-    checked_siblings: Set[Path] = {blindui_path.resolve()}
+    checked_siblings: Set[Path] = {maat_path.resolve()}
     parents = [ui_path.resolve().parent]
     if server_path is not None:
         parents.append(server_path.resolve().parent)
     for parent in parents:
-        for sib_name in ("maat.min.js", "blindui.min.js"):
+        for sib_name in ("maat.min.js", "maat.min.js"):
             sib = parent / sib_name
             if sib.is_file() and sib.resolve() not in checked_siblings:
                 checked_siblings.add(sib.resolve())
@@ -1445,17 +1443,17 @@ def _check_bui_09(
                 if sib_sha != expected_sha:
                     _adding_finding(
                         findings,
-                        "BUI-09",
-                        f"Vendored {sib} sha256 ({sib_sha[:12]}) != {blindui_path} ({expected_sha[:12]})",
+                        "MAAT-09",
+                        f"Vendored {sib} sha256 ({sib_sha[:12]}) != {maat_path} ({expected_sha[:12]})",
                     )
 
 
-def _check_bui_10(
+def _check_maat_10(
     server_path: Path,
     scripts: List[Dict[str, Any]],
     findings: List[Dict[str, str]],
 ) -> None:
-    """BUI-10: Required security headers and multi-script integrity check (findall vs search)."""
+    """MAAT-10: Required security headers and multi-script integrity check (findall vs search)."""
     if not server_path.is_file():
         return
     src = server_path.read_text("utf-8", errors="replace")
@@ -1467,11 +1465,11 @@ def _check_bui_10(
     )
     for hdr, expected_val in required_headers:
         if hdr.lower() not in src.lower():
-            _adding_finding(findings, "BUI-10", f"Server missing required security header '{hdr}'")
+            _adding_finding(findings, "MAAT-10", f"Server missing required security header '{hdr}'")
         elif expected_val is not None:
             pat = re.compile(re.escape(hdr) + r"[^\n]{0,120}" + re.escape(expected_val), re.IGNORECASE)
             if not pat.search(src):
-                _adding_finding(findings, "BUI-10", f"Server header '{hdr}' missing expected value '{expected_val}'")
+                _adding_finding(findings, "MAAT-10", f"Server header '{hdr}' missing expected value '{expected_val}'")
 
     js_scripts = [s for s in scripts if s["is_js"] and s["body"].strip()]
     if len(js_scripts) > 1:
@@ -1480,7 +1478,7 @@ def _check_bui_10(
         if has_script_search and not has_script_findall:
             _adding_finding(
                 findings,
-                "BUI-10",
+                "MAAT-10",
                 f"HTML has {len(js_scripts)} <script> blocks but server integrity check uses single .search() instead of findall()",
             )
 
@@ -1760,13 +1758,13 @@ def _extract_js_dom_edges(
     return edges
 
 
-def _check_bui_11(
+def _check_maat_11(
     html: str,
     ui_path: Path,
     tokenized_scripts: List[Tuple[Dict[str, Any], List[Tuple[str, str, bool]]]],
     findings: List[Dict[str, str]],
 ) -> None:
-    """BUI-11: Static CSS layout & overlap guard (flex-scroll shrink-clip, negative margins, fixed FAB clearance)."""
+    """MAAT-11: Static CSS layout & overlap guard (flex-scroll shrink-clip, negative margins, fixed FAB clearance)."""
     css_chunks: List[str] = [m.group(1) for m in _STYLE_BLOCK_RE.finditer(html)]
     base_dir = ui_path.resolve().parent
     for m in _LINK_CSS_RE.finditer(html):
@@ -1868,7 +1866,7 @@ def _check_bui_11(
                         seen_flex.add(key)
                         _adding_finding(
                             findings,
-                            "BUI-11",
+                            "MAAT-11",
                             f"Flex-scroll child '{c_sel}' inside '{p_sel}' ({sc}) sets overflow hidden without flex-shrink: 0 (CSS Flexbox 4.5 collapse trap)",
                             suggested_fix=f"Add 'flex-shrink: 0;' to {c_sel} inside flex scroll container {p_sel}",
                         )
@@ -1883,7 +1881,7 @@ def _check_bui_11(
                     seen_neg.add(key)
                     _adding_finding(
                         findings,
-                        "BUI-11",
+                        "MAAT-11",
                         f"Negative margin ({prop}: {val}) on '{sel}' ({sc}) risks overlapping adjacent siblings",
                         suggested_fix=f"Remove negative margin on {sel} and use padding or parent flex/grid gap instead",
                     )
@@ -1928,7 +1926,7 @@ def _check_bui_11(
                         seen_fab.add(key)
                         _adding_finding(
                             findings,
-                            "BUI-11",
+                            "MAAT-11",
                             f"Scroll container '{p_sel}' ({sc}) lacks bottom padding clearance for fixed {fixed_bottom_bars[0]}",
                             suggested_fix=f"Add bottom padding (e.g. 'padding-bottom: calc(120px + env(safe-area-inset-bottom));') to {p_sel}",
                         )
@@ -2078,7 +2076,7 @@ def _check_maat_13(
             findings,
             "MAAT-13",
             f"Detected third-party lookalike multi-color brand palette ({len(matched_hexes)}/4 trademark hex colors)",
-            suggested_fix="Replace third-party trademark palette hexes with Maat obsidian tokens (--bui-accent) and original brand colors.",
+            suggested_fix="Replace third-party trademark palette hexes with Maat obsidian tokens (--maat-accent) and original brand colors.",
         )
     norm_ws = re.sub(r"\s+", " ", merged_low)
     if _VENDOR_TRIANGLE_PATH in norm_ws:
@@ -2236,54 +2234,24 @@ def _check_maat_15(
                 )
 
 
-def _apply_rule_prefix(findings: List[Dict[str, str]], rule_prefix: str) -> List[Dict[str, str]]:
-    out: List[Dict[str, str]] = []
-    for item in findings:
-        copy = dict(item)
-        rule = copy["rule"]
-        if rule.startswith("BUI-"):
-            num = rule[4:]
-            if rule_prefix == "MAAT":
-                copy["rule"] = f"MAAT-{num}"
-                copy["alias"] = f"BUI-{num}"
-            else:
-                copy["rule"] = f"BUI-{num}"
-                copy["alias"] = f"MAAT-{num}"
-        out.append(copy)
-    return out
-
 
 def run_self_audit(root_dir: Optional[Path] = None) -> Dict[str, Any]:
     """MAAT-16 (SELF-IMMUNE-AUDIT): Audit Maat runtime, kit, linter, tokens, checker, and forge templates."""
     root = (root_dir or _HERE).resolve()
     findings: List[Dict[str, str]] = []
 
-    # 1. Verify deterministic builds, byte budgets, and BlindUI compatibility mirrors
-    for src_name, dst_name in (
-        ("maat.js", "blindui.js"),
-        ("maat-kit.js", "blindui-kit.js"),
-        ("maat-layout-lint.js", "blindui-layout-lint.js"),
-        ("maat-tokens.css", "blindui-tokens.css"),
-    ):
-        for err in build_blindui.sync_exact_file(root / src_name, root / dst_name, check_only=True):
-            _adding_finding(
-                findings,
-                "MAAT-16",
-                f"Mirror drift: {err}",
-                suggested_fix="Run 'python3 build_maat.py --require-node' to resync Maat and BlindUI mirrors.",
-            )
-
+    # 1. Verify deterministic builds and strict byte budgets
     bundle_specs = (
-        ("maat.js", "maat.min.js", "blindui.min.js", build_blindui.MAX_BUNDLE_BYTES, False),
-        ("maat-kit.js", "maat-kit.min.js", "blindui-kit.min.js", build_blindui.MAX_KIT_BYTES, True),
-        ("maat-layout-lint.js", "maat-layout-lint.min.js", "blindui-layout-lint.min.js", build_blindui.MAX_LINT_BYTES, True),
+        ("maat.js", "maat.min.js", build_maat.MAX_BUNDLE_BYTES, False),
+        ("maat-kit.js", "maat-kit.min.js", build_maat.MAX_KIT_BYTES, True),
+        ("maat-layout-lint.js", "maat-layout-lint.min.js", build_maat.MAX_LINT_BYTES, True),
     )
-    for src_n, out_n, mirror_n, budget, inc in bundle_specs:
-        res = build_blindui.build_and_verify(
+    for src_n, out_n, budget, inc in bundle_specs:
+        res = build_maat.build_and_verify(
             src_path=root / src_n,
             out_path=root / out_n,
             check_only=True,
-            sync_paths=[root / mirror_n],
+            sync_paths=[],
             require_node=True,
             max_bytes=budget,
             inclusive=inc,
@@ -2297,7 +2265,7 @@ def run_self_audit(root_dir: Optional[Path] = None) -> Dict[str, Any]:
                     suggested_fix="Run 'python3 build_maat.py --require-node' and ensure size stays within budget.",
                 )
 
-    tok_res = build_blindui.validate_css_tokens(root / "maat-tokens.css", max_bytes=build_blindui.MAX_TOKENS_BYTES)
+    tok_res = build_maat.validate_css_tokens(root / "maat-tokens.css", max_bytes=build_maat.MAX_TOKENS_BYTES)
     if not tok_res["ok"]:
         for err in tok_res["errors"]:
             _adding_finding(
@@ -2310,7 +2278,7 @@ def run_self_audit(root_dir: Optional[Path] = None) -> Dict[str, Any]:
     # 2. Audit Maat's own Python/JS/CSS sources for ASCII, dot-clamp, XSS sinks, vendor hexes, and CDN URLs
     self_files = [
         "maat.js", "maat-kit.js", "maat-layout-lint.js", "maat-tokens.css",
-        "build_maat.py", "build_blindui.py", "maat_check.py", "blindui_check.py",
+        "build_maat.py", "maat_check.py",
     ]
     if (root / "maat_forge.py").is_file():
         self_files.append("maat_forge.py")
@@ -2357,7 +2325,7 @@ def run_self_audit(root_dir: Optional[Path] = None) -> Dict[str, Any]:
                     ui_path=out_dir / "index.html",
                     server_path=None,
                     surface="app",
-                    blindui_path=out_dir / "maat.min.js",
+                    maat_path=out_dir / "maat.min.js",
                     rule_prefix="MAAT",
                 )
                 forged_archetypes.append(arch)
@@ -2390,17 +2358,16 @@ def check_app(
     server_path: Optional[Path] = None,
     surface: str = "app",
     html_var: Optional[str] = None,
-    blindui_path: Optional[Path] = None,
+    maat_path: Optional[Path] = None,
     sso_server_path: Optional[Path] = None,
     rule_prefix: str = "MAAT",
 ) -> Dict[str, Any]:
-    """Run all active MAAT-01..MAAT-15 (BUI-01..BUI-11 compatible) rules and return a structured report."""
+    """Run all active MAAT-01..MAAT-15 rules and return a structured report."""
     findings: List[Dict[str, str]] = []
 
     html, html_err = extract_html_from_ui(ui_path, html_var=html_var)
     if html_err or html is None:
-        _adding_finding(findings, "BUI-00", html_err or "Failed to extract HTML")
-        findings = _apply_rule_prefix(findings, rule_prefix)
+        _adding_finding(findings, "MAAT-00", html_err or "Failed to extract HTML")
         return {
             "ok": False,
             "surface": surface,
@@ -2444,10 +2411,10 @@ def check_app(
         if not sc["is_js"] or not sc["body"].strip():
             continue
         try:
-            toks = build_blindui.tokenize_js(sc["body"])
+            toks = build_maat.tokenize_js(sc["body"])
         except ValueError as exc:
             lbl = sc.get("label") or f"script[{sc['index']}]@L{sc['line']}"
-            _adding_finding(findings, "BUI-03", f"{lbl}: JS tokenization error: {exc}")
+            _adding_finding(findings, "MAAT-03", f"{lbl}: JS tokenization error: {exc}")
             toks = []
         tokenized_scripts.append((sc, toks))
 
@@ -2455,41 +2422,41 @@ def check_app(
     if server_path is not None:
         server_routes, srv_err = extract_server_routes(server_path)
         if srv_err or server_routes is None:
-            _adding_finding(findings, "BUI-05", srv_err or "Failed to parse server routes")
+            _adding_finding(findings, "MAAT-05", srv_err or "Failed to parse server routes")
             server_routes = _ServerRouteSet()
 
     sso_routes: Optional[_ServerRouteSet] = None
     if sso_server_path is not None:
         sso_routes, sso_err = extract_server_routes(sso_server_path)
         if sso_err:
-            _adding_finding(findings, "BUI-05", sso_err)
+            _adding_finding(findings, "MAAT-05", sso_err)
 
     css_chunks, css_files = _load_local_css_chunks(html, ui_path)
 
-    _check_bui_01(html, dom, tokenized_scripts, findings)
-    _check_bui_02(tokenized_scripts, findings)
-    _check_bui_03(scripts, blindui_path, findings)
-    _check_bui_04(dom, tokenized_scripts, findings)
+    _check_maat_01(html, dom, tokenized_scripts, findings)
+    _check_maat_02(tokenized_scripts, findings)
+    _check_maat_03(scripts, maat_path, findings)
+    _check_maat_04(dom, tokenized_scripts, findings)
     if server_routes is not None:
-        _check_bui_05(tokenized_scripts, server_routes, surface, sso_routes, findings)
-    _check_bui_06(dom, tokenized_scripts, findings)
+        _check_maat_05(tokenized_scripts, server_routes, surface, sso_routes, findings)
+    _check_maat_06(dom, tokenized_scripts, findings)
 
     ascii_targets: List[Tuple[str, Path]] = [("ui", ui_path)]
     if server_path is not None:
         ascii_targets.append(("server", server_path))
-    if blindui_path is not None:
-        ascii_targets.append(("maat", blindui_path))
+    if maat_path is not None:
+        ascii_targets.append(("maat", maat_path))
     for jp in local_js_paths:
         ascii_targets.append(("script", jp))
     for cp in css_files:
         ascii_targets.append(("style", cp))
-    _check_bui_07(ascii_targets, findings)
+    _check_maat_07(ascii_targets, findings)
 
-    _check_bui_08(surface, html, dom, tokenized_scripts, findings)
-    _check_bui_09(blindui_path, ui_path, server_path, findings)
+    _check_maat_08(surface, html, dom, tokenized_scripts, findings)
+    _check_maat_09(maat_path, ui_path, server_path, findings)
     if server_path is not None:
-        _check_bui_10(server_path, scripts, findings)
-    _check_bui_11(html, ui_path, tokenized_scripts, findings)
+        _check_maat_10(server_path, scripts, findings)
+    _check_maat_11(html, ui_path, tokenized_scripts, findings)
 
     # New Maat anti-bad-code rules (MAAT-12 .. MAAT-15)
     _check_maat_12(dom, tokenized_scripts, findings)
@@ -2502,7 +2469,6 @@ def check_app(
     _check_maat_14(dom, css_chunks, findings)
     _check_maat_15(dom, css_chunks, tokenized_scripts, findings)
 
-    findings = _apply_rule_prefix(findings, rule_prefix)
     by_rule: Dict[str, int] = {}
     for f in findings:
         by_rule[f["rule"]] = by_rule.get(f["rule"], 0) + 1
@@ -2521,7 +2487,7 @@ def check_app(
 
 
 def main(argv: Optional[List[str]] = None, default_rule_prefix: str = "MAAT") -> int:
-    parser = argparse.ArgumentParser(description="Maat static validator (MAAT-01..MAAT-16, BUI-01..BUI-11 compatible)")
+    parser = argparse.ArgumentParser(description="Maat static validator (MAAT-01..MAAT-16)")
     parser.add_argument("--self", dest="self_audit", action="store_true", help="Run MAAT-16 self-immune audit on Maat itself")
     parser.add_argument("--ui", default=None, help="Path to UI .py or .html file")
     parser.add_argument("--server", default=None, help="Optional path to server .py file for route/header parity")
@@ -2532,9 +2498,8 @@ def main(argv: Optional[List[str]] = None, default_rule_prefix: str = "MAAT") ->
         help="Target app surface (default: app)",
     )
     parser.add_argument("--html-var", default=None, help="Python variable holding HTML (default: INDEX_HTML then APP_HTML)")
-    parser.add_argument("--maat", "--blindui", dest="blindui", default=None, help="Path to maat.min.js / blindui.min.js bundle")
+    parser.add_argument("--maat", dest="maat", default=None, help="Path to maat.min.js bundle")
     parser.add_argument("--sso-server", default=None, help="Optional mail server.py for cross-surface SSO route parity")
-    parser.add_argument("--legacy-rules", action="store_true", help="Report rules 01..11 with legacy BUI-* prefix")
     parser.add_argument("--json", action="store_true", help="Emit JSON report")
     args = parser.parse_args(argv)
 
@@ -2559,15 +2524,14 @@ def main(argv: Optional[List[str]] = None, default_rule_prefix: str = "MAAT") ->
     if not args.ui:
         parser.error("--ui is required unless --self is specified")
 
-    prefix = "BUI" if args.legacy_rules else default_rule_prefix
     report = check_app(
         ui_path=Path(args.ui),
         server_path=Path(args.server) if args.server else None,
         surface=args.surface,
         html_var=args.html_var,
-        blindui_path=Path(args.blindui) if args.blindui else None,
+        maat_path=Path(args.maat) if args.maat else None,
         sso_server_path=Path(args.sso_server) if args.sso_server else None,
-        rule_prefix=prefix,
+        rule_prefix=default_rule_prefix,
     )
 
     if args.json:

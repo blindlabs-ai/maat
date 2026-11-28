@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Pure-Python deterministic minifier and integrity verifier for Maat (formerly BlindUI).
+Pure-Python deterministic minifier and integrity verifier for Maat.
 
 Zero external dependencies (Python 3 stdlib only; optional `node --check` gate).
 """
@@ -690,7 +690,7 @@ def validate_bundle_text(
 
 
 def validate_css_tokens(path: Path, max_bytes: int = MAX_TOKENS_BYTES) -> dict:
-    """Validate blindui-tokens.css for ASCII, forbidden literals, balanced braces, and size cap."""
+    """Validate maat-tokens.css for ASCII, forbidden literals, balanced braces, and size cap."""
     errors: List[str] = []
     if not path.is_file():
         return {
@@ -827,29 +827,15 @@ def build_and_verify(
     }
 
 
-def sync_exact_file(src_path: Path, dst_path: Path, check_only: bool = False) -> List[str]:
-    if not src_path.is_file():
-        return [f"Source not found: {src_path}"]
-    src_bytes = src_path.read_bytes()
-    if check_only:
-        if not dst_path.is_file():
-            return [f"--check failed: missing compatibility mirror {dst_path}"]
-        if dst_path.read_bytes() != src_bytes:
-            return [f"--check failed: {dst_path.name} differs from {src_path.name}"]
-        return []
-    dst_path.parent.mkdir(parents=True, exist_ok=True)
-    dst_path.write_bytes(src_bytes)
-    return []
-
 
 def main(argv: Optional[List[str]] = None) -> int:
     here = Path(__file__).resolve().parent
     parser = argparse.ArgumentParser(description="Deterministic pure-Python Maat minifier & verifier")
-    parser.add_argument("--src", default=None, help="Path to readable JS source (default: build Maat + BlindUI mirrors)")
+    parser.add_argument("--src", default=None, help="Path to readable JS source (default: build all Maat bundles)")
     parser.add_argument("--out", default=None, help="Output path for minified JS bundle")
     parser.add_argument("--max-bytes", type=int, default=None, help="Override size budget in bytes for single-target builds")
     parser.add_argument("--check", action="store_true", help="Verify existing bundle(s) match build byte-for-byte")
-    parser.add_argument("--sync", nargs="*", default=[], help="Additional vendored maat.min.js/blindui.min.js paths to sync/check")
+    parser.add_argument("--sync", nargs="*", default=[], help="Additional vendored maat.min.js paths to sync/check")
     parser.add_argument("--require-node", action="store_true", help="Fail if node binary is missing for --check")
     parser.add_argument("--json", action="store_true", help="Print JSON summary")
     args = parser.parse_args(argv)
@@ -884,16 +870,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                     print(f"FAIL: {err}", file=sys.stderr)
         return 0 if result["ok"] else 1
 
-    mirror_errors: List[str] = []
-    for src_name, dst_name in (
-        ("maat.js", "blindui.js"),
-        ("maat-kit.js", "blindui-kit.js"),
-        ("maat-layout-lint.js", "blindui-layout-lint.js"),
-        ("maat-tokens.css", "blindui-tokens.css"),
-    ):
-        mirror_errors.extend(sync_exact_file(here / src_name, here / dst_name, check_only=args.check))
-
-    core_syncs = [here / "blindui.min.js"] + [Path(p) for p in args.sync]
+    core_syncs = [Path(p) for p in args.sync]
     core_res = build_and_verify(
         src_path=here / "maat.js",
         out_path=here / "maat.min.js",
@@ -907,7 +884,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         src_path=here / "maat-kit.js",
         out_path=here / "maat-kit.min.js",
         check_only=args.check,
-        sync_paths=[here / "blindui-kit.min.js"],
+        sync_paths=[],
         require_node=args.require_node,
         max_bytes=MAX_KIT_BYTES,
         inclusive=True,
@@ -917,15 +894,14 @@ def main(argv: Optional[List[str]] = None) -> int:
         src_path=here / "maat-layout-lint.js",
         out_path=here / "maat-layout-lint.min.js",
         check_only=args.check,
-        sync_paths=[here / "blindui-layout-lint.min.js"],
+        sync_paths=[],
         require_node=args.require_node,
         max_bytes=MAX_LINT_BYTES,
         inclusive=True,
     )
 
     all_errors = (
-        mirror_errors
-        + list(core_res["errors"])
+        list(core_res["errors"])
         + list(kit_res["errors"])
         + list(tokens_res["errors"])
         + list(lint_res["errors"])
@@ -943,25 +919,25 @@ def main(argv: Optional[List[str]] = None) -> int:
     else:
         if core_res["ok"]:
             print(
-                f"OK: maat.min.js (+ blindui.min.js) {core_res['min_bytes']} bytes "
+                f"OK: maat.min.js {core_res['min_bytes']} bytes "
                 f"(< {core_res['budget_bytes']}B, headroom {core_res['headroom_bytes']}B, "
                 f"sha256={core_res['sha256'][:16]})"
             )
         if kit_res["ok"]:
             print(
-                f"OK: maat-kit.min.js (+ blindui-kit.min.js) {kit_res['min_bytes']} bytes "
+                f"OK: maat-kit.min.js {kit_res['min_bytes']} bytes "
                 f"(<= {kit_res['budget_bytes']}B, headroom {kit_res['headroom_bytes']}B, "
                 f"sha256={kit_res['sha256'][:16]})"
             )
         if tokens_res["ok"]:
             print(
-                f"OK: maat-tokens.css (+ blindui-tokens.css) {tokens_res['bytes']} bytes "
+                f"OK: maat-tokens.css {tokens_res['bytes']} bytes "
                 f"(<= {tokens_res['budget_bytes']}B, headroom {tokens_res['headroom_bytes']}B, "
                 f"sha256={tokens_res['sha256'][:16]})"
             )
         if lint_res["ok"]:
             print(
-                f"OK: maat-layout-lint.min.js (+ blindui-layout-lint.min.js) {lint_res['min_bytes']} bytes "
+                f"OK: maat-layout-lint.min.js {lint_res['min_bytes']} bytes "
                 f"(<= {lint_res['budget_bytes']}B, headroom {lint_res['headroom_bytes']}B, "
                 f"sha256={lint_res['sha256'][:16]})"
             )

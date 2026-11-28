@@ -1,6 +1,6 @@
-# BlindUI Layout Linter Example: Mobile Inbox Overlap
+# Maat Layout Linter Example: Mobile Inbox Overlap
 
-Minimal, self-contained reproduction of a classic mobile flex-list collapse and negative-margin overlap bug, paired with its verified fix and automated Playwright + static `BUI-11` audit.
+Minimal, self-contained reproduction of a classic mobile flex-list collapse and negative-margin overlap bug, paired with its verified fix and automated Playwright + static `MAAT-11` audit.
 
 ## What Breaks in `broken_mobile_inbox.html`
 

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Broken Mobile Inbox - BlindUI Layout Linter Demo</title>
+<title>Broken Mobile Inbox - Maat Layout Linter Demo</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body {
@@ -166,7 +166,7 @@
   <main id="inbox-list" class="msg-list"></main>
   <button id="compose-fab" class="mobile-compose-fab" type="button">Compose</button>
 </div>
-<script src="../../blindui-layout-lint.min.js"></script>
+<script src="../../maat-layout-lint.min.js"></script>
 <script>
 (function () {
   "use strict";
@@ -246,8 +246,8 @@
     listEl.appendChild(wrap);
   }
   const st = document.getElementById("lint-status");
-  if (window.BlindUI && typeof window.BlindUI.lintLayout === "function") {
-    const res = window.BlindUI.lintLayout(document.body);
+  if (window.Maat && typeof window.Maat.lintLayout === "function") {
+    const res = window.Maat.lintLayout(document.body);
     st.textContent = res.length + " finding(s)";
   }
 })();

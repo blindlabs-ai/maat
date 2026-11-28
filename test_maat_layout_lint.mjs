@@ -1,4 +1,4 @@
-// Zero-dependency Node.js test suite for blindui-layout-lint.js & blindui-layout-lint.min.js.
+// Zero-dependency Node.js test suite for maat-layout-lint.js & maat-layout-lint.min.js.
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -7,8 +7,8 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const SRC_PATH = path.join(HERE, "blindui-layout-lint.js");
-const MIN_PATH = path.join(HERE, "blindui-layout-lint.min.js");
+const SRC_PATH = path.join(HERE, "maat-layout-lint.js");
+const MIN_PATH = path.join(HERE, "maat-layout-lint.min.js");
 const require = createRequire(import.meta.url);
 
 const lintSrc = require(SRC_PATH);

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Counterfactual Playwright runner for the BlindUI Layout Linter mobile inbox example.
+Counterfactual Playwright runner for the Maat Layout Linter mobile inbox example.
 Verifies broken_mobile_inbox.html produces > 0 findings with suggestedFix and
 fixed_mobile_inbox.html produces exactly 0 findings at 375x812.
 """
@@ -55,10 +55,10 @@ def run_demo() -> dict:
         page = ctx.new_page()
 
         page.goto(BROKEN_HTML.as_uri(), wait_until="load")
-        broken_findings = page.evaluate("() => window.BlindUI.lintLayout(document.body)")
+        broken_findings = page.evaluate("() => window.Maat.lintLayout(document.body)")
 
         page.goto(FIXED_HTML.as_uri(), wait_until="load")
-        fixed_findings = page.evaluate("() => window.BlindUI.lintLayout(document.body)")
+        fixed_findings = page.evaluate("() => window.Maat.lintLayout(document.body)")
 
         browser.close()
 
@@ -80,7 +80,7 @@ def run_demo() -> dict:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Run BlindUI layout linter mobile inbox demo")
+    parser = argparse.ArgumentParser(description="Run Maat layout linter mobile inbox demo")
     parser.add_argument("--write-sample", action="store_true", help="Write report to sample_report.json")
     args = parser.parse_args(argv)
 

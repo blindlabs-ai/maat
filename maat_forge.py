@@ -98,11 +98,11 @@ def _render_css(cfg: Dict[str, Any]) -> str:
         ".mf-erd-wrap{width:100%;overflow:hidden;border-radius:8px;border:1px solid #fff1;background:#0b0f17;padding:8px}\n"
         ".mf-erd-svg{display:block;width:100%;height:auto;max-height:190px}\n"
         ".mf-route-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 10px;border-radius:8px;background:#0d111a;border:1px solid #fff1;font-size:12px}\n"
-        ".mf-method{font-weight:700;color:var(--mf-brand);font-family:var(--bui-mono)}.mf-mobile-nav{display:none}\n"
+        ".mf-method{font-weight:700;color:var(--mf-brand);font-family:var(--maat-mono)}.mf-mobile-nav{display:none}\n"
         "@media(max-width:768px){\n"
         "  .mf-grid{grid-template-columns:1fr}.mf-list{max-height:none;padding-bottom:calc(120px + env(safe-area-inset-bottom))}\n"
         "  .mf-mobile-nav{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:20;gap:8px;padding:10px 12px calc(10px + env(safe-area-inset-bottom));background:#0d111ae8;border-top:1px solid #fff1;justify-content:space-around}\n"
-        "  .mf-mobile-nav button{flex:1;min-height:44px}.bui-main{padding-bottom:calc(96px + env(safe-area-inset-bottom))}\n"
+        "  .mf-mobile-nav button{flex:1;min-height:44px}.maat-main{padding-bottom:calc(96px + env(safe-area-inset-bottom))}\n"
         "}\n"
     )
 
@@ -112,7 +112,7 @@ def _render_js(cfg: Dict[str, Any]) -> str:
     return f"""(function(){{
   "use strict";
   var t0 = performance.now();
-  var M = window.Maat || window.BlindUI, h = M.h, svg = M.svg, md = M.md, kit = M.kit;
+  var M = window.Maat, h = M.h, svg = M.svg, md = M.md, kit = M.kit;
   var CFG = {spec_json}, state = {{ idx: 0 }};
   var rowCls = CFG.archetype === "tactile-inbox" ? "inbox-row" : (CFG.archetype === "workspace-drive" ? "file-row" : "list-row");
   function brandMark(){{
@@ -157,22 +157,22 @@ def _render_js(cfg: Dict[str, Any]) -> str:
           kit.statusPill({{ label: item.badge, tone: i === state.idx ? "ok" : "muted" }})));
     }}));
     var detail = [
-      h("div", {{ className: "bui-row bui-between" }}, h("h3", {{ style: {{ margin: 0, fontSize: "16px" }} }}, active.title), kit.statusPill({{ label: active.badge, tone: "ok" }})),
-      h("div", {{ className: "bui-muted bui-sm" }}, active.meta),
-      h("div", {{ className: "bui-box" }}, md(active.body))
+      h("div", {{ className: "maat-row maat-between" }}, h("h3", {{ style: {{ margin: 0, fontSize: "16px" }} }}, active.title), kit.statusPill({{ label: active.badge, tone: "ok" }})),
+      h("div", {{ className: "maat-muted maat-sm" }}, active.meta),
+      h("div", {{ className: "maat-box" }}, md(active.body))
     ];
     if (CFG.archetype === "sql-studio") detail.push(buildErd());
     if (CFG.archetype === "openapi-console") detail.push(kit.codeBlock({{ tabs: [
       {{ id: "curl", label: "cURL", lang: "bash", code: "curl -s https://localhost:8443" + CFG.routes[0].path }},
       {{ id: "json", label: "JSON", lang: "json", code: '{{"ok":true,"archetype":"openapi-console","layoutFindings":0}}' }}
     ] }}));
-    detail.push(h("div", {{ className: "bui-col", style: {{ gap: "6px" }} }}, CFG.routes.map(function(rt){{
-      return h("div", {{ className: "mf-route-row" }}, h("span", {{ className: "mf-method" }}, rt.method), h("span", {{ className: "bui-mono" }}, rt.path), h("span", {{ className: "bui-muted" }}, rt.desc));
+    detail.push(h("div", {{ className: "maat-col", style: {{ gap: "6px" }} }}, CFG.routes.map(function(rt){{
+      return h("div", {{ className: "mf-route-row" }}, h("span", {{ className: "mf-method" }}, rt.method), h("span", {{ className: "maat-mono" }}, rt.path), h("span", {{ className: "maat-muted" }}, rt.desc));
     }})));
-    var main = h("div", {{ className: "bui-col", style: {{ gap: "14px" }} }},
-      h("section", {{ className: "bui-card mf-hero" }},
+    var main = h("div", {{ className: "maat-col", style: {{ gap: "14px" }} }},
+      h("section", {{ className: "maat-card mf-hero" }},
         h("div", {{ className: "mf-hero-id" }}, brandMark(), h("div", null, h("h1", {{ className: "mf-hero-title" }}, CFG.name), h("p", {{ className: "mf-hero-sub" }}, CFG.tagline))),
-        h("div", {{ className: "bui-row" }}, kit.statusPill({{ label: CFG.archetype, tone: "ok" }}), kit.statusPill({{ label: CFG.e2ee ? "Private Local Lock" : "Local Session", tone: "ok" }}), h("span", {{ id: "mf-lint-badge" }}, kit.statusPill({{ label: "Feather Gate Ready", tone: "ok" }})))),
+        h("div", {{ className: "maat-row" }}, kit.statusPill({{ label: CFG.archetype, tone: "ok" }}), kit.statusPill({{ label: CFG.e2ee ? "Private Local Lock" : "Local Session", tone: "ok" }}), h("span", {{ id: "mf-lint-badge" }}, kit.statusPill({{ label: "Feather Gate Ready", tone: "ok" }})))),
       kit.kpiStrip({{ items: [
         {{ id: "mf-kpi-boot", label: "Sync Frame-1 Boot", value: (window.__MAAT_MOUNT_MS__ != null ? window.__MAAT_MOUNT_MS__ + " ms" : "< 15 ms"), tone: "ok", sub: "Zero async waterfall" }},
         {{ label: "Active Items", value: String(CFG.items.length), tone: "ok", sub: "Tactile Safe-DOM rows" }},
@@ -180,18 +180,18 @@ def _render_js(cfg: Dict[str, Any]) -> str:
         {{ id: "mf-kpi-lint", label: "Layout Gate", value: (window.__MAAT_LINT_COUNT__ != null ? String(window.__MAAT_LINT_COUNT__) : "0") + " issues", tone: "ok", sub: "Maat.lintLayout()" }}
       ] }}),
       h("div", {{ className: "mf-grid" }},
-        h("section", {{ className: "bui-card bui-col", style: {{ gap: "10px" }} }}, h("div", {{ className: "bui-row bui-between" }}, h("strong", null, "Workspace Feed"), h("span", {{ className: "bui-muted bui-sm" }}, CFG.tactileMobile ? "Touch-ready" : "Desktop")), listEl),
-        h("section", {{ className: "bui-card mf-pane" }}, detail)),
+        h("section", {{ className: "maat-card maat-col", style: {{ gap: "10px" }} }}, h("div", {{ className: "maat-row maat-between" }}, h("strong", null, "Workspace Feed"), h("span", {{ className: "maat-muted maat-sm" }}, CFG.tactileMobile ? "Touch-ready" : "Desktop")), listEl),
+        h("section", {{ className: "maat-card mf-pane" }}, detail)),
       h("nav", {{ className: "mf-mobile-nav", "aria-label": "Quick actions" }},
-        mkBtn("bui-btn bui-btn-primary", function(){{ state.idx = 0; render(); }}, "Primary"),
-        mkBtn("bui-btn", function(){{ state.idx = (state.idx + 1) % CFG.items.length; render(); }}, "Next Item")));
+        mkBtn("maat-btn maat-btn-primary", function(){{ state.idx = 0; render(); }}, "Primary"),
+        mkBtn("maat-btn", function(){{ state.idx = (state.idx + 1) % CFG.items.length; render(); }}, "Next Item")));
     kit.shell({{ mount: root, surface: CFG.surface, brand: CFG.name, brandHref: "#top", main: main, footer: "Forged by Maat App Forge | Zero-Dependency Safe-DOM" }});
   }}
   render();
   window.__MAAT_MOUNT_MS__ = Math.round((performance.now() - t0) * 100) / 100;
   var findings = typeof M.lintLayout === "function" ? M.lintLayout(document.body) : [];
   window.__MAAT_LINT_COUNT__ = findings.length;
-  var bootEl = document.querySelector("#mf-kpi-boot .bk-kv");
+  var bootEl = document.querySelector("#mf-kpi-boot .mk-kv");
   if (bootEl) bootEl.textContent = window.__MAAT_MOUNT_MS__ + " ms";
   var badge = document.getElementById("mf-lint-badge");
   if (badge) badge.replaceChildren(kit.statusPill({{ label: findings.length === 0 ? "0 Layout Issues" : findings.length + " Layout Issues", tone: findings.length === 0 ? "ok" : "err" }}));
@@ -227,7 +227,7 @@ def forge_app(spec: Dict[str, Any], out_dir: Path | str) -> Dict[str, Any]:
 def verify_forged_app(out_dir: Path | str, browser: bool = True, screenshot: Optional[Path] = None) -> Dict[str, Any]:
     """Run static MAAT-01..16 audit and optional headless Chromium Maat.lintLayout() checks."""
     dest = Path(out_dir).resolve()
-    static_rep = maat_check.check_app(ui_path=dest / "index.html", server_path=None, surface="app", blindui_path=dest / "maat.min.js", rule_prefix="MAAT")
+    static_rep = maat_check.check_app(ui_path=dest / "index.html", server_path=None, surface="app", maat_path=dest / "maat.min.js", rule_prefix="MAAT")
     browser_rep: Dict[str, Any] = {"skipped": not browser}
     if browser:
         from playwright.sync_api import sync_playwright
@@ -240,14 +240,14 @@ def verify_forged_app(out_dir: Path | str, browser: bool = True, screenshot: Opt
                 page, errs = ctx.new_page(), []
                 page.on("pageerror", lambda e, bag=errs: bag.append(str(e)))
                 page.goto((dest / "index.html").as_uri(), wait_until="load")
-                res = page.evaluate("() => ({ mountMs: window.__MAAT_MOUNT_MS__, aliasOk: window.Maat === window.BlindUI && window.Maat.lintLayout === window.BlindUI.lintLayout, findings: window.Maat.lintLayout(document.body) })")
+                res = page.evaluate("() => ({ mountMs: window.__MAAT_MOUNT_MS__, maatOk: typeof window.Maat === 'object' && typeof window.Maat.lintLayout === 'function' && typeof window.Maat.kit === 'object', findings: window.Maat.lintLayout(document.body) })")
                 if screenshot and label == "desktop":
                     screenshot.parent.mkdir(parents=True, exist_ok=True)
                     page.screenshot(path=str(screenshot), full_page=False)
-                vp_results[label] = {"viewport": [w, ht], "mount_ms": res["mountMs"], "alias_ok": res["aliasOk"], "page_errors": errs, "findings_count": len(res["findings"]), "findings": res["findings"]}
+                vp_results[label] = {"viewport": [w, ht], "mount_ms": res["mountMs"], "maat_ok": res["maatOk"], "page_errors": errs, "findings_count": len(res["findings"]), "findings": res["findings"]}
                 ctx.close()
             br.close()
-        browser_ok = all(not v["page_errors"] and v["alias_ok"] and v["findings_count"] == 0 and isinstance(v["mount_ms"], (int, float)) and v["mount_ms"] < 15.0 for v in vp_results.values())
+        browser_ok = all(not v["page_errors"] and v["maat_ok"] and v["findings_count"] == 0 and isinstance(v["mount_ms"], (int, float)) and v["mount_ms"] < 15.0 for v in vp_results.values())
         browser_rep = {"ok": browser_ok, "viewports": vp_results}
     return {"ok": bool(static_rep["ok"]) and (True if not browser else bool(browser_rep.get("ok"))), "static": static_rep, "browser": browser_rep}
 

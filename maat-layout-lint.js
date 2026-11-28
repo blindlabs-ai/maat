@@ -283,7 +283,7 @@
     return out;
   };
 
-  let u = G.Maat || G.BlindUI;
-  (G.Maat = G.BlindUI = typeof u == "object" && u || {}).lintLayout = lintLayout;
+  let u = G.Maat;
+  (G.Maat = typeof u == "object" && u || {}).lintLayout = lintLayout;
   if (typeof module != "undefined" && module?.exports) module.exports = lintLayout;
 })(typeof globalThis != "undefined" ? globalThis : this);

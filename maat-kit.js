@@ -1,4 +1,4 @@
-/* Maat Kit v1.0.0 (formerly BlindUI Kit) - Safe-DOM components over Maat core (ES2020). */
+/* Maat Kit v1.0.0 - Safe-DOM components over Maat core (ES2020). */
 ((R) => {
   "use strict";
 
@@ -6,7 +6,7 @@
     S = String,
     I = Array.isArray,
     A = Object.assign,
-    X = R.Maat || R.BlindUI || (typeof require < "u" && require("./maat.js")),
+    X = R.Maat || (typeof require < "u" && require("./maat.js")),
     rb = ".row .between",
     sm = ".sm .muted",
     C = A(Object.create(N), {
@@ -36,7 +36,7 @@
     st = (e, v) => (e.textContent = v),
     H = (t, c, ...k) => {
       c = P(c) ? { className: c } : I(c) ? A({ id: c[0] || N, className: c[1] || N }, c[2]) : c;
-      if (c?.className) c.className = c.className.replace(/\./g, "bui-").replace(/%/g, "bk-");
+      if (c?.className) c.className = c.className.replace(/\./g, "maat-").replace(/%/g, "mk-");
       return X.h(t, c, ...k);
     },
     D = (c, ...k) => H("div", c, ...k),
@@ -63,7 +63,7 @@
     Q = (l, s, i, a) => l.map((p, k) => {
       let u = p.id == i;
       sa(s[k], a, S(u));
-      s[k].classList?.toggle("bui-on", u);
+      s[k].classList?.toggle("maat-on", u);
     }),
     F = (b, f) => {
       if (!b || !G(f)) return;
@@ -96,7 +96,7 @@
       version: "1.0.0",
       icon: (i, n) => {
         let k = tx(i).toLowerCase(), d = C[k];
-        return V(B(n) && n > 0 ? n : 14, d || C.apps, { class: "bk-ic", "data-surface": d ? k : N });
+        return V(B(n) && n > 0 ? n : 14, d || C.apps, { class: "mk-ic", "data-surface": d ? k : N });
       },
       statusPill: U,
       shell: (a) => {
@@ -159,7 +159,7 @@
       },
       keyCard: (a) => {
         a = O(a);
-        let i = tx(a.id, "bui-key"), h = i + "-", p = P(a.prefix) ? a.prefix.trim() : "",
+        let i = tx(a.id, "maat-key"), h = i + "-", p = P(a.prefix) ? a.prefix.trim() : "",
           s = tx(a.status, p ? "ACTIVE" : "NONE"),
           u = s.toUpperCase(),
           t = a.statusTone || (/^(ACTIVE|VERIFIED|OK|READY)$/.test(u) ? "ok" : /429|LIMIT|^(WARN|PENDING)$/.test(u) ? "warn" : /^(REVOKED|ERROR|EXPIRED|DENIED)$/.test(u) ? "err" : N),
@@ -204,7 +204,7 @@
       },
       codeBlock: (a) => {
         a = O(a);
-        let i = tx(a.id, "bui-code"),
+        let i = tx(a.id, "maat-code"),
           l = L(a.tabs, [{ id: "code", label: "Code", code: tx(a.code), lang: a.lang }]).map((u, k) => (
             u = O(u),
             { id: S(u.id || "t" + k), label: S(u.label || u.id || "Tab " + (k + 1)), code: S(u.code ?? ""), lang: tx(u.lang) }
@@ -228,7 +228,7 @@
       },
       tryItPanel: (a) => {
         a = O(a);
-        let i = tx(a.id, "bui-try"), p = i + "-",
+        let i = tx(a.id, "maat-try"), p = i + "-",
           l = L(a.presets, [{ id: "default", label: "Health Check", method: "GET", path: "/api/v1/pricing" }]).map((u, k) => (
             u = O(u),
             {
@@ -361,7 +361,7 @@
       pillSelect: (a) => {
         a = O(a);
         let m = !!a.multi, vs = new Set(m && I(a.values) ? a.values : a.value != N ? [a.value] : []),
-          cc = tx(a.chipClass, "bui-tab"), ac = tx(a.activeClass, "bui-on"), dk = tx(a.dataKey, "val"), ap = "aria-pressed", bs = [];
+          cc = tx(a.chipClass, "maat-tab"), ac = tx(a.activeClass, "maat-on"), dk = tx(a.dataKey, "val"), ap = "aria-pressed", bs = [];
         return M(a.mount, H("div", [a.id, tx(a.className, ".row"), a.attrs], a.label && E(sm, S(a.label)), L(a.options, []).map((o) => {
           o = op(o); let v = S(o.value ?? o.id ?? o.label ?? ""), on = o.active === !0 || vs.has(v),
             b = K(N, N, S(o.label ?? v), () => { m && vs.has(v) ? vs.delete(v) : (!m && vs.clear(), vs.add(v)); bs.map(([x, xv, u = vs.has(xv)]) => (sa(x, ap, S(u)), x.classList?.toggle(ac, u))); a.onChange?.(m ? [...vs] : v, o); }, A({ className: cc + (o.cls ? " " + o.cls : "") + (on ? " " + ac : ""), [ap]: S(on) }, o.attrs, a.dataAct && { "data-act": S(a.dataAct) }, dk && { ["data-" + dk]: v }));
@@ -371,7 +371,7 @@
       paramField: (a) => {
         a = O(a);
         let t = tx(a.type, "text"), v = a.value,
-          ip = A({ id: a.id || N, className: tx(a.inputClass, "bui-input"), "aria-label": a.ariaLabel || N }, a.attrs,
+          ip = A({ id: a.id || N, className: tx(a.inputClass, "maat-input"), "aria-label": a.ariaLabel || N }, a.attrs,
             a.dataParam && { "data-param": S(a.dataParam) }, v != N && { value: S(v) },
             G(a.onChange) && { onchange: (e) => a.onChange(e.target?.value, e) }, G(a.onInput) && { oninput: (e) => a.onInput(e.target?.value, e) });
         "name placeholder min max step rows".split(" ").map((k) => a[k] != N && (ip[k] = S(a[k])));

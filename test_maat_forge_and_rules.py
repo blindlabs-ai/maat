@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Counterfactual tests for Maat rules MAAT-12..16, App Forge (maat_forge.py),
-template-literal regex tokenization in build_maat.py, and window.Maat === window.BlindUI parity.
+template-literal regex tokenization in build_maat.py, and window.Maat runtime surface parity.
 """
 
 from __future__ import annotations
@@ -17,7 +17,6 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
-import blindui_check  # noqa: E402
 import build_maat  # noqa: E402
 import maat_check  # noqa: E402
 import maat_forge  # noqa: E402
@@ -145,7 +144,7 @@ class TestMaatForgeAndRules(unittest.TestCase):
             self.assertTrue(ver["browser"]["ok"], f"Browser findings: {ver['browser']}")
             for vp in ("desktop", "mobile"):
                 v = ver["browser"]["viewports"][vp]
-                self.assertTrue(v["alias_ok"])
+                self.assertTrue(v["maat_ok"])
                 self.assertEqual(v["findings_count"], 0)
                 self.assertLess(v["mount_ms"], 15.0)
 
@@ -156,19 +155,12 @@ class TestMaatForgeAndRules(unittest.TestCase):
                 ver_a = maat_forge.verify_forged_app(out_a, browser=(arch == "sql-studio"))
                 self.assertTrue(ver_a["ok"], f"{arch} verification failed: {ver_a}")
 
-    def test_maat_self_audit_and_blindui_compat_aliases(self) -> None:
+    def test_maat_self_audit_and_runtime_surface(self) -> None:
         self_rep = maat_check.run_self_audit(HERE)
         self.assertTrue(self_rep["ok"], f"Self audit failed: {self_rep['findings']}")
         self.assertEqual(set(self_rep["forged_archetypes"]), set(maat_forge.ARCHETYPES))
 
-        # Verify blindui_check defaults to legacy BUI-* prefix for rules 01..11
-        with tempfile.TemporaryDirectory(prefix="bui_compat_") as td:
-            p = Path(td) / "x.html"
-            p.write_text("<!doctype html><html><body><button id='orphan'>Go</button></body></html>", encoding="ascii")
-            rep_bui = blindui_check.check_app(p)
-            self.assertTrue(any(f["rule"] == "BUI-04" for f in rep_bui["findings"]))
-
-        # Verify window.Maat === window.BlindUI in Node
+        # Verify window.Maat runtime surface and intrinsics in Node (zero legacy BlindUI alias)
         proc = subprocess.run(
             [
                 "node",
@@ -177,10 +169,11 @@ class TestMaatForgeAndRules(unittest.TestCase):
                 "require('./maat.min.js');"
                 "require('./maat-kit.min.js');"
                 "require('./maat-layout-lint.min.js');"
-                "if (window.Maat !== window.BlindUI) process.exit(2);"
+                "if (typeof window.Maat !== 'object') process.exit(2);"
+                "if (typeof window.BlindUI !== 'undefined') process.exit(6);"
                 "if (typeof window.Maat.lintLayout !== 'function') process.exit(3);"
-                "if (window.Maat.lintLayout !== window.BlindUI.lintLayout) process.exit(4);"
-                "if (window.Maat.kit !== window.BlindUI.kit) process.exit(5);",
+                "if (typeof window.Maat.kit !== 'object') process.exit(4);"
+                "if (typeof window.Maat.mountSafe !== 'function') process.exit(5);",
             ],
             cwd=str(HERE),
             capture_output=True,

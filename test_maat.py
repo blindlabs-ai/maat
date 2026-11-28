@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Top-level Python verification suite for Zero-UI bundles, BUI-11 layout guards,
+Top-level Python verification suite for Maat bundles, MAAT-11 layout guards,
 and the mobile inbox layout-linter example counterfactual.
 """
 
@@ -16,48 +16,48 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
-import blindui_check as bc  # noqa: E402
-import build_blindui as bb  # noqa: E402
+import maat_check as mc  # noqa: E402
+import build_maat as bm  # noqa: E402
 
 
-class TestBlindUiSuite(unittest.TestCase):
+class TestMaatSuite(unittest.TestCase):
     def test_build_check_all_bundles_within_budget(self) -> None:
         proc = subprocess.run(
-            [sys.executable, str(HERE / "build_blindui.py"), "--check", "--require-node"],
+            [sys.executable, str(HERE / "build_maat.py"), "--check", "--require-node"],
             cwd=str(HERE),
             capture_output=True,
             text=True,
             check=False,
         )
-        self.assertEqual(proc.returncode, 0, f"build_blindui --check failed:\n{proc.stdout}\n{proc.stderr}")
-        lint_min = HERE / "blindui-layout-lint.min.js"
+        self.assertEqual(proc.returncode, 0, f"build_maat --check failed:\n{proc.stdout}\n{proc.stderr}")
+        lint_min = HERE / "maat-layout-lint.min.js"
         self.assertTrue(lint_min.is_file())
-        self.assertLessEqual(lint_min.stat().st_size, bb.MAX_LINT_BYTES)
+        self.assertLessEqual(lint_min.stat().st_size, bm.MAX_LINT_BYTES)
 
-    def test_bui_11_example_html_counterfactual(self) -> None:
+    def test_maat_11_example_html_counterfactual(self) -> None:
         ex_dir = HERE / "examples" / "layout-linter"
         broken_p = ex_dir / "broken_mobile_inbox.html"
         fixed_p = ex_dir / "fixed_mobile_inbox.html"
         self.assertTrue(broken_p.is_file() and fixed_p.is_file())
 
-        def _run_bui11(path: Path) -> list[dict]:
+        def _run_maat11(path: Path) -> list[dict]:
             html = path.read_text("utf-8")
-            scripts = bc.extract_scripts(html)
+            scripts = mc.extract_scripts(html)
             tok_scripts = [
-                (sc, bb.tokenize_js(sc["body"]))
+                (sc, bm.tokenize_js(sc["body"]))
                 for sc in scripts
                 if sc["is_js"] and sc["body"].strip()
             ]
             findings: list[dict] = []
-            bc._check_bui_11(html, path, tok_scripts, findings)
+            mc._check_maat_11(html, path, tok_scripts, findings)
             return findings
 
-        broken_f = _run_bui11(broken_p)
-        fixed_f = _run_bui11(fixed_p)
-        self.assertGreater(len(broken_f), 0, "Expected BUI-11 findings on broken_mobile_inbox.html")
+        broken_f = _run_maat11(broken_p)
+        fixed_f = _run_maat11(fixed_p)
+        self.assertGreater(len(broken_f), 0, "Expected MAAT-11 findings on broken_mobile_inbox.html")
         self.assertTrue(all(f.get("suggested_fix") for f in broken_f), broken_f)
         self.assertNotEqual(broken_f, fixed_f)
-        self.assertEqual(fixed_f, [], f"Expected 0 BUI-11 findings on fixed_mobile_inbox.html: {fixed_f}")
+        self.assertEqual(fixed_f, [], f"Expected 0 MAAT-11 findings on fixed_mobile_inbox.html: {fixed_f}")
 
     def test_layout_linter_browser_demo_counterfactual(self) -> None:
         try:

@@ -1,4 +1,4 @@
-/* Maat v1.0.0 (formerly BlindUI) - Zero-dep Safe-DOM & linear Safe-Markdown runtime (ES2020). */
+/* Maat v1.0.0 - Zero-dep Safe-DOM & linear Safe-Markdown runtime (ES2020). */
 ((R) => {
   "use strict";
 
@@ -40,9 +40,9 @@
     _o = "ol",
     _q = "bq",
     _b = "br",
-    _nb = "bui-nb",
-    _nf = "bui-nb-focus",
-    _ne = "bui-nb-empty",
+    _nb = "maat-nb",
+    _nf = "maat-nb-focus",
+    _ne = "maat-nb-empty",
     _dp = "data-placeholder",
     isS = (v) => typeof v == "string",
     isF = (v) => typeof v == "function",
@@ -68,7 +68,7 @@
     tg = (n) => lc(n?.tagName || ""),
     ent = (o) => Object.entries(o),
     getR = () => { let s = R?.getSelection?.(); return [s, s && s.rangeCount > 0 ? s.getRangeAt(0) : N]; },
-    fail = (m) => { throw new Error("blindui_" + m); },
+    fail = (m) => { throw new Error("maat_" + m); },
     failD = (m) => fail("disallowed_" + m),
 
     /* Strict URL allowlist: https, mailto (no header injection), optional relative/blob. */
@@ -95,7 +95,7 @@
       for (let [k, x] of ent(v)) k == "cssText" ? failD(t + "style.cssText") : x != N && (e.style[k] = S(x));
     },
 
-    /* Linear inline Safe-Markdown parser shared by BlindUI.md and BlindUI.notionEditor. */
+    /* Linear inline Safe-Markdown parser shared by Maat.md and Maat.notionEditor. */
     ch = (n) => [...(n?.childNodes || n?.children || [])],
     tx = (n) => n.nodeValue ?? n.data ?? "",
     setTx = (n, v) => { "nodeValue" in n ? (n.nodeValue = v) : (n.data = v); },
@@ -223,7 +223,7 @@
     ba = (i, f, v = "click", o = {}) => {
       let e = byId(i);
       if (!e) { mb.push(i); o.strict !== false && fail("missing_id:" + i); return () => {}; }
-      markB("__blindui_bound_ids", i);
+      markB("__maat_bound_ids", i);
       let l = o.lock !== false, b = false,
         z = () => { b = false; l && e.removeAttribute?.("aria-busy"); },
         g = (x) => {
@@ -298,7 +298,7 @@
       return true;
     },
 
-    /* Lossless block parser & serializer for BlindUI.notionEditor (bit-exact roundtrip). */
+    /* Lossless block parser & serializer for Maat.notionEditor (bit-exact roundtrip). */
     parseN = (s) => {
       let L = s.split(/(\r?\n)/), b = [], g = "", i = 0, c, e, m, f, r, p, a, q,
         P = (k, m, v, r, q) => {
@@ -491,7 +491,7 @@
       w(u); return f;
     },
 
-    BUI = {
+    MAAT = {
       version: "1.0.0",
 
       h: (a, b, ...c) => {
@@ -583,9 +583,9 @@
           X = w?.maxDepth >= 1 ? Math.min(w.maxDepth, 16) : 8,
           maxR = o.maxRows > 0 ? Math.min(o.maxRows, 200) : 40,
           f = isF(o.onChange) ? [o.onChange] : [],
-          B = [], g = "", W = [], A = -1, V = N, L = 0, Q = [0, 0], q = false, S0 = N, C0 = false, h = BUI.h,
+          B = [], g = "", W = [], A = -1, V = N, L = 0, Q = [0, 0], q = false, S0 = N, C0 = false, h = MAAT.h,
           T = () => a || u,
-          M = (x) => sa(c, "data-bui-mode", x),
+          M = (x) => sa(c, "data-maat-mode", x),
           K = (x, j = ln(B) - 1, i = 0) => x < i ? i : x > j ? j : x,
           syncG = (i, u) => {
             let p = B[i], nx = B[i + 1];
@@ -908,7 +908,7 @@
             q ? T() && (T().value = t) : (Z(), a && (a.value = t));
             x && E();
           };
-        cl(c, "bui-notion", 1);
+        cl(c, "maat-notion", 1);
         c.style && !c.style.cursor && (c.style.cursor = "text");
         M("notion");
         a && (vis(a, false), C(a));
@@ -939,7 +939,7 @@
             M((q = x) ? "raw" : "notion");
             if (x) {
               A = -1; V = N; S0 = N;
-              t = a || (u || (u = h("textarea", { className: _nb + "-inp bui-raw", placeholder: p, readOnly: r }), C(u), u));
+              t = a || (u || (u = h("textarea", { className: _nb + "-inp maat-raw", placeholder: p, readOnly: r }), C(u), u));
               t.value = s;
               a ? (vis(c, false), vis(a, true)) : (clr(c), W = [], ap(c, t));
               t.focus?.();
@@ -989,7 +989,7 @@
 
       bindGroup: (s, f, v = "click") => {
         let d = doc(), g = (e) => { let m = e?.target?.closest?.(s); if (m) return f.call(m, e, m); };
-        markB("__blindui_bound_selectors", s);
+        markB("__maat_bound_selectors", s);
         on(d, v, g);
         return () => d?.removeEventListener?.(v, g);
       },
@@ -1025,6 +1025,6 @@
       _missingBindings: mb
     };
 
-  typeof module == "object" && module?.exports && (module.exports = BUI);
-  R && (R.Maat = R.BlindUI = BUI);
+  typeof module == "object" && module?.exports && (module.exports = MAAT);
+  R && (R.Maat = MAAT);
 })(typeof globalThis != "undefined" ? globalThis : this);
