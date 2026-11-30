@@ -24,7 +24,7 @@ body{background:#fbfaf7;color:#14171c;font:16px/1.5 system-ui;overflow-x:clip}
 .st-act{justify-content:center;padding:12px 24px;background:#0b7a55;color:#fff;text-decoration:none}
 .st-act,.st-receipt{gap:8px}.st-act-sub{margin:8px 0}
 .st-ghost{padding:0;background:0;text-decoration:underline}
-.st-why,.st-scenes{gap:24px}.st-why{grid:auto/repeat(3,1fr)}.st-scenes,.st-ba{grid:auto/1fr 1fr}
+.st-why,.st-scenes{gap:24px}.st-why{grid:auto/repeat(3,1fr)}.st-scenes{grid:auto/1fr 1fr}.st-ba{grid:auto/1fr}
 .st-ba,.st-cause,.st-scene,.st-bar-row{gap:12px}
 .st-ba,.st-side,.st-cause,.st-scene,.st-try,.st-ticket{border:1px solid #e6e3dc}
 .st-ba,.st-side,.st-cause,.st-scene,.st-try,.st-ticket,.st-membrane,.st-act{border-radius:10px}
