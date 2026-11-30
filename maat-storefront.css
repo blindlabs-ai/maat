@@ -1,0 +1,48 @@
+:root{--st-paper:#fbfaf7;--st-card:#fff;--st-ink:#14171c;--st-ink-2:#4a5260;--st-quiet:#5b6472;--st-go:#0b7a55;--st-go-ink:#0b6e4f;--st-calm:#eef3ef;--st-line:#e6e3dc;--st-night:#0d1117;--st-night-ink:#e8edf2;--st-night-muted:#a8b6c8;--st-mono:ui-monospace,monospace}
+*{box-sizing:border-box;min-width:0}[hidden]{display:none!important}
+body,h1,h2,h3,p,ul,figure{margin:0}a{color:inherit}button,input,select{font:inherit}
+body{background:#fbfaf7;color:#14171c;font:16px/1.5 system-ui;overflow-x:clip}
+:focus-visible{outline:2px solid #0b7a55}
+.st-bar,.st-hero,.st-why,.st-proof,.st-offer,.st-receipts{padding:6pc max(1pc,50% - 35pc);border-bottom:1px solid #e6e3dc}
+.st-cause,.st-side,.st-ticket{background:#fbfaf7}.st-why,.st-offer,.st-ba,.st-scene,.st-try{background:#fff}
+.st-bar,.st-act,.st-ghost,.st-hero,.st-bar-row{align-items:center}
+.st-bar{display:flex;justify-content:space-between;flex-wrap:wrap;padding-block:1pc}
+.st-act,.st-ghost{display:inline-flex;min-height:44px;border:0}
+.st-act,.st-ghost,.st-membrane summary{cursor:pointer}
+.st-hero,.st-ba,.st-why,.st-scenes,.st-bar-row{display:grid}
+.st-side,.st-cause,.st-scene,.st-bars,.st-try,.st-ticket,.st-receipt,.st-receipts{display:flex;flex-flow:column}
+.st-hero{grid:auto/7fr 5fr;gap:2pc;padding-top:3pc}.st-receipts{border-bottom:0}
+.st-felt,.st-lede,.st-limit,.st-per,.st-cause p{color:#4a5260}
+.st-act-sub,.st-src,.st-tag,.st-n,.st-bar-val{color:#5b6472}
+.st-felt,.st-lede,.st-act,.st-limit,.st-cause :is(strong,h3),.st-scene h3{font-size:20px}
+.st-promise,.st-price{font-size:56px}.st-n,section>h2{font-size:36px}
+.st-promise,.st-price,.st-n,section>h2{line-height:1.1}
+.st-promise,.st-act,.st-n,.st-price,[data-side=after] .st-bar-val,.st-receipt li::before{font-weight:700}
+.st-ghost,.st-tag,.st-bar-val,.st-membrane summary{font-weight:600}
+.st-felt{margin-bottom:8px}.st-bar,.st-try,.st-ticket,.st-receipts{gap:1pc}
+.st-promise,section>h2{margin-bottom:1pc}.st-lede,.st-limit{max-width:58ch}.st-lede{margin-bottom:24px}
+.st-act{justify-content:center;padding:12px 24px;background:#0b7a55;color:#fff;text-decoration:none}
+.st-act,.st-receipt{gap:8px}.st-act-sub{margin:8px 0}
+.st-ghost{padding:0;background:0;text-decoration:underline}
+.st-why,.st-scenes{gap:24px}.st-why{grid:auto/repeat(3,1fr)}.st-scenes,.st-ba{grid:auto/1fr 1fr}
+.st-ba,.st-cause,.st-scene,.st-bar-row{gap:12px}
+.st-ba,.st-side,.st-cause,.st-scene,.st-try,.st-ticket{border:1px solid #e6e3dc}
+.st-ba,.st-side,.st-cause,.st-scene,.st-try,.st-ticket,.st-membrane,.st-act{border-radius:10px}
+.st-side,.st-bars{gap:8px}.st-ba,.st-side{padding:1pc}.st-side[data-side=after]{background:#eef3ef}
+[data-side=after] :is(.st-tag,.st-n,.st-bar-val),.st-scene .st-n,.st-receipt li::before{color:#0b6e4f}
+.st-ba,.st-bars,.st-ticket{font-variant:tabular-nums}.st-src,section>h2{grid-column:1/-1}
+.st-freezeline,.st-bar-fill{display:block}.st-freezeline{width:100%;height:28px}
+.st-cause,.st-scene,.st-try{padding:24px}.st-scene .st-n{font-size:25px}
+.st-bar-row{grid:auto/auto 1fr auto}.st-bar-track,.st-bar-fill{height:8px;border-radius:99px}
+.st-bar-track{background:#e6e3dc;overflow:hidden}.st-bar-fill{background:#5b6472}[data-side=after] .st-bar-fill{background:#0b7a55}
+.st-try,.st-limit{margin-top:24px}.st-ticket{max-width:35pc;margin:auto;padding:2pc}
+.st-receipt{list-style:none;padding:1pc 0;border-block:1px dashed #e6e3dc}.st-receipt li::before{content:"+ "}
+.st-membrane{background:#0d1117;color:#e8edf2;border:1px solid #263042;padding:1pc}
+.st-membrane :is(p,.st-quiet){color:#a8b6c8}.st-membrane :is(code,pre,.st-mono){font:16px var(--st-mono)}
+@media(prefers-reduced-motion:no-preference){.st-act{transition:transform .12s}.st-act:active{transform:translateY(1px)}}
+@media(max-width:768px){
+.st-hero,.st-why,.st-scenes,.st-ba{grid:auto/1fr}.st-hero{gap:24px}
+.st-hero-copy{display:contents}.st-hero-copy>*{order:2}.st-felt,.st-promise{order:0}
+.st-promise{font-size:36px}.st-ba,.st-ticket{padding:1pc}.st-ba{order:1}
+section[data-st]{padding:4pc 1pc}.st-hero{padding-top:2pc}section>h2{font-size:25px}.st-act{width:100%}
+}

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Maat Static Validator (MAAT-01 .. MAAT-18).
+Maat Static Validator (MAAT-01 .. MAAT-19).
 
 Zero external dependencies (Python 3 stdlib + sibling build_maat.py only).
 Never executes target server/UI Python modules; uses ast.parse() and HTMLParser exclusively.
@@ -48,6 +48,7 @@ _CSS_EXTERNAL_IMPORT_RE = re.compile(
 _VENDOR_JS_BASENAMES = frozenset({
     "maat.js", "maat.min.js", "maat-kit.js", "maat-kit.min.js",
     "maat-layout-lint.js", "maat-layout-lint.min.js",
+    "maat-store.js", "maat-store.min.js",
 })
 
 # Dynamically constructed needles so this file never carries raw forbidden sink literals.
@@ -1534,6 +1535,30 @@ def _parse_css_decls(body: str) -> Dict[str, str]:
     return decls
 
 
+def _split_css_selectors(header: str) -> List[str]:
+    """Split CSS selector list on top-level commas (preserving commas inside :is(...) / [...])."""
+    parts: List[str] = []
+    cur: List[str] = []
+    p_depth = 0
+    b_depth = 0
+    for ch in header:
+        if ch == "(":
+            p_depth += 1
+        elif ch == ")" and p_depth > 0:
+            p_depth -= 1
+        elif ch == "[":
+            b_depth += 1
+        elif ch == "]" and b_depth > 0:
+            b_depth -= 1
+        elif ch == "," and p_depth == 0 and b_depth == 0:
+            parts.append("".join(cur))
+            cur = []
+            continue
+        cur.append(ch)
+    parts.append("".join(cur))
+    return parts
+
+
 def _parse_css_rules(css: str, scope: str = "base") -> List[Tuple[str, str, Dict[str, str]]]:
     """Recursively parse CSS blocks into [(scope, selector, decls_dict), ...]."""
     out: List[Tuple[str, str, Dict[str, str]]] = []
@@ -1573,7 +1598,7 @@ def _parse_css_rules(css: str, scope: str = "base") -> List[Tuple[str, str, Dict
         decls = _parse_css_decls(body)
         if not decls:
             continue
-        for raw_sel in header.split(","):
+        for raw_sel in _split_css_selectors(header):
             sel = re.sub(r"\s+", " ", raw_sel).strip()
             if sel:
                 out.append((scope, sel, decls))
@@ -2102,8 +2127,21 @@ def _check_maat_14(
     dom: _DomInspector,
     css_chunks: Sequence[str],
     findings: List[Dict[str, str]],
+    scripts: Optional[Sequence[Dict[str, Any]]] = None,
+    surface: str = "app",
 ) -> None:
     """MAAT-14 (STRICT-CSP-PORTABILITY): Flag <iframe src=...>, non-data: <img src=...>, and external CDN/font URLs."""
+    if surface == "storefront" and scripts is not None:
+        for sc in scripts:
+            if not sc.get("is_js") or not sc.get("body", "").strip():
+                continue
+            if not re.search(r"\bsrc\s*=", sc.get("attrs", ""), re.IGNORECASE):
+                _adding_finding(
+                    findings,
+                    "MAAT-14",
+                    f"Executable inline <script> at L{sc.get('line', 1)} violates strict-CSP storefront portability",
+                    suggested_fix="Move executable JS into an external ./ script file; keep only type='application/json' data islands inline.",
+                )
     for src_v in dom.iframe_srcs:
         _adding_finding(
             findings,
@@ -2341,6 +2379,827 @@ def _check_maat_17(
         )
 
 
+_RETAIL_JARGON_PATTERNS: Tuple[Tuple[str, str, int], ...] = (
+    ("HTTP_API_route", r"\b(?:GET|POST|PUT|DELETE|PATCH)\s+(?:/[a-z0-9_.-]+)*/api/", re.IGNORECASE),
+    ("snake_case_id", r"\b[a-z][a-z0-9]*_[a-z0-9_]+\b", 0),
+    ("HMAC", r"\bHMAC(?:-[A-Z0-9]+)?\b", re.IGNORECASE),
+    ("WASM", r"\bWASM\b", re.IGNORECASE),
+    ("zstd", r"\bzstd\b", re.IGNORECASE),
+    ("rANS", r"\brANS\b", re.IGNORECASE),
+    ("telemetry", r"\btelemetry\b", re.IGNORECASE),
+    ("country_code_list", r"\b[A-Z]{2}(?:\s*,\s*[A-Z]{2}){2,}\b", 0),
+)
+_DOLLAR_AMT_RE = re.compile(r"\$\s*([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)")
+_MONTHLY_EQUIV_RE = re.compile(r"^\s*(?:/\s*mo(?:nth)?\b|per\s+month\b|a\s+month\b)", re.IGNORECASE)
+_REFUND_CTX_RE = re.compile(r"\b(?:refund|guarantee|money[- ]?back|no[- ]?questions)\b", re.IGNORECASE)
+_DAY_COUNT_RE = re.compile(r"\b([0-9]+)\s*[- ]?days?\b", re.IGNORECASE)
+_DAY_GUARANTEE_RE = re.compile(r"\b([0-9]+)\s*[- ]?days?\s+(?:guarantee|refund|money[- ]?back)\b", re.IGNORECASE)
+_MAAT19_COLD_FN_RE = re.compile(r"^(?:mount|init|boot)(?:[A-Z0-9_].*)?$")
+_MAAT19_CTRL_KW = frozenset({"if", "for", "while", "switch", "catch", "with"})
+_INTERACTIVE_PSEUDO_RE = re.compile(r":(?:hover|focus|focus-visible|focus-within|active)\b", re.IGNORECASE)
+
+
+class _StorefrontNode:
+    """Lightweight DOM node for MAAT-19 static storefront inspection."""
+
+    def __init__(
+        self,
+        tag: str,
+        attrs: Dict[str, str],
+        parent: Optional[_StorefrontNode],
+        in_membrane: bool,
+    ) -> None:
+        self.tag = tag
+        self.attrs = attrs
+        self.id = attrs.get("id", "").strip()
+        self.classes: Set[str] = {c for c in attrs.get("class", "").split() if c}
+        self.parent = parent
+        self.in_membrane = in_membrane or ("st-membrane" in self.classes)
+        self.children: List[_StorefrontNode] = []
+        self.own_text: List[str] = []
+        self.resolved_font_px: float = 16.0
+
+
+class _StorefrontParser(HTMLParser):
+    """Build lightweight node tree + media/code inventory for MAAT-19."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.root = _StorefrontNode("root", {}, None, False)
+        self.stack: List[_StorefrontNode] = [self.root]
+        self.in_raw = 0
+        self.raw_tags: List[str] = []
+        self.all_nodes: List[_StorefrontNode] = []
+        self.media_nodes: List[Tuple[str, Dict[str, str]]] = []
+
+    def handle_starttag(self, tag: str, attrs: List[Tuple[str, Optional[str]]]) -> None:
+        t = tag.lower()
+        attr_map = {k.lower(): ("" if v is None else v) for k, v in attrs}
+        if t in ("script", "style", "template"):
+            self.in_raw += 1
+            self.raw_tags.append(t)
+            return
+        if self.in_raw > 0:
+            return
+        parent = self.stack[-1]
+        node = _StorefrontNode(t, attr_map, parent, parent.in_membrane)
+        parent.children.append(node)
+        self.all_nodes.append(node)
+        if t in ("video", "audio"):
+            self.media_nodes.append((t, attr_map))
+        if t not in _VOID_TAGS:
+            self.stack.append(node)
+
+    def handle_startendtag(self, tag: str, attrs: List[Tuple[str, Optional[str]]]) -> None:
+        t = tag.lower()
+        if t in ("script", "style", "template") or self.in_raw > 0:
+            return
+        attr_map = {k.lower(): ("" if v is None else v) for k, v in attrs}
+        parent = self.stack[-1]
+        node = _StorefrontNode(t, attr_map, parent, parent.in_membrane)
+        parent.children.append(node)
+        self.all_nodes.append(node)
+        if t in ("video", "audio"):
+            self.media_nodes.append((t, attr_map))
+
+    def handle_endtag(self, tag: str) -> None:
+        t = tag.lower()
+        if self.raw_tags and t == self.raw_tags[-1]:
+            self.raw_tags.pop()
+            self.in_raw = max(0, self.in_raw - 1)
+            return
+        if self.in_raw > 0:
+            return
+        for idx in range(len(self.stack) - 1, 0, -1):
+            if self.stack[idx].tag == t:
+                del self.stack[idx:]
+                break
+
+    def handle_data(self, data: str) -> None:
+        if self.in_raw > 0 or not data:
+            return
+        self.stack[-1].own_text.append(data)
+
+
+def _node_text(node: _StorefrontNode, exclude_membrane: bool = False) -> str:
+    if exclude_membrane and node.in_membrane:
+        return ""
+    parts: List[str] = list(node.own_text)
+    for ch in node.children:
+        sub = _node_text(ch, exclude_membrane=exclude_membrane)
+        if sub:
+            parts.append(sub)
+    return " ".join(parts)
+
+
+def _iter_subtree(node: _StorefrontNode) -> List[_StorefrontNode]:
+    out: List[_StorefrontNode] = []
+    stack = list(reversed(node.children))
+    while stack:
+        cur = stack.pop()
+        out.append(cur)
+        for ch in reversed(cur.children):
+            stack.append(ch)
+    return out
+
+
+def _parse_storefront_json_island(html: str, island_id: str) -> Tuple[bool, Optional[Dict[str, Any]], str]:
+    """Extract and parse <script type='application/json' id='<island_id>'>."""
+    for sc in extract_scripts(html):
+        attrs = sc.get("attrs", "")
+        id_m = re.search(r'\bid\s*=\s*["\']?([^"\'\s>]+)', attrs, re.IGNORECASE)
+        if not id_m or id_m.group(1) != island_id:
+            continue
+        type_m = re.search(r'\btype\s*=\s*["\']?([^"\'\s>]+)', attrs, re.IGNORECASE)
+        stype = type_m.group(1).lower() if type_m else ""
+        if stype != "application/json":
+            return True, None, f"#{island_id} must declare type='application/json'"
+        try:
+            data = json.loads(sc["body"])
+        except Exception as exc:
+            return True, None, f"#{island_id} has invalid JSON: {exc}"
+        if not isinstance(data, dict):
+            return True, None, f"#{island_id} JSON root must be an object"
+        return True, data, ""
+    return False, None, f"Missing <script type='application/json' id='{island_id}'> data island"
+
+
+def _match_compound_selector(comp: str, node: _StorefrontNode) -> Optional[Tuple[int, int, int]]:
+    """Match one CSS compound selector against node -> (id_cnt, cls_cnt, tag_cnt) or None."""
+    cleaned = re.sub(r"::?(?:[a-zA-Z0-9_-]+(?:\([^)]*\))?)", "", comp).strip()
+    if not cleaned:
+        return None
+    if cleaned == "*":
+        return (0, 0, 0)
+    # Reject unsupported pseudo-only remnants
+    id_cnt = 0
+    cls_cnt = 0
+    tag_cnt = 0
+    pos = 0
+    n = len(cleaned)
+    while pos < n:
+        ch = cleaned[pos]
+        if ch == "#":
+            m = re.match(r"#([A-Za-z0-9_-]+)", cleaned[pos:])
+            if not m or node.id != m.group(1):
+                return None
+            id_cnt += 1
+            pos += len(m.group(0))
+        elif ch == ".":
+            m = re.match(r"\.([A-Za-z0-9_-]+)", cleaned[pos:])
+            if not m or m.group(1) not in node.classes:
+                return None
+            cls_cnt += 1
+            pos += len(m.group(0))
+        elif ch == "[":
+            m = re.match(r"""\[\s*([A-Za-z0-9_-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\]]*)))?\s*\]""", cleaned[pos:])
+            if not m:
+                return None
+            attr_name = m.group(1).lower()
+            if attr_name not in node.attrs:
+                return None
+            exp_val = m.group(2) if m.group(2) is not None else (m.group(3) if m.group(3) is not None else m.group(4))
+            if exp_val is not None and node.attrs[attr_name] != exp_val.strip():
+                return None
+            cls_cnt += 1
+            pos += len(m.group(0))
+        else:
+            m = re.match(r"([A-Za-z0-9_-]+)", cleaned[pos:])
+            if not m:
+                return None
+            if node.tag != m.group(1).lower():
+                return None
+            tag_cnt += 1
+            pos += len(m.group(0))
+    return (id_cnt, cls_cnt, tag_cnt)
+
+
+def _match_css_selector(sel: str, node: _StorefrontNode) -> Optional[Tuple[int, int, int]]:
+    """Match a desktop CSS selector (space and > combinators) against node."""
+    if _INTERACTIVE_PSEUDO_RE.search(sel) or "::" in sel:
+        return None
+    norm = re.sub(r"\s*>\s*", " > ", sel.strip())
+    tokens = [t for t in norm.split() if t]
+    if not tokens or tokens[-1] in (">", "+", "~"):
+        return None
+    if any(t in ("+", "~") for t in tokens):
+        return None
+    last_spec = _match_compound_selector(tokens[-1], node)
+    if last_spec is None:
+        return None
+    tot = list(last_spec)
+    cur = node
+    idx = len(tokens) - 2
+    while idx >= 0:
+        if tokens[idx] == ">":
+            idx -= 1
+            if idx < 0 or cur.parent is None or cur.parent.tag == "root":
+                return None
+            spec = _match_compound_selector(tokens[idx], cur.parent)
+            if spec is None:
+                return None
+            tot[0] += spec[0]
+            tot[1] += spec[1]
+            tot[2] += spec[2]
+            cur = cur.parent
+            idx -= 1
+        else:
+            anc = cur.parent
+            matched = False
+            while anc is not None and anc.tag != "root":
+                spec = _match_compound_selector(tokens[idx], anc)
+                if spec is not None:
+                    tot[0] += spec[0]
+                    tot[1] += spec[1]
+                    tot[2] += spec[2]
+                    cur = anc
+                    matched = True
+                    break
+                anc = anc.parent
+            if not matched:
+                return None
+            idx -= 1
+    return (tot[0], tot[1], tot[2])
+
+
+def _resolve_css_font_px(raw: str, css_vars: Dict[str, str], parent_px: float) -> Optional[float]:
+    val = raw.replace("!important", "").strip()
+    var_m = re.match(r"^var\(\s*(--[A-Za-z0-9_-]+)(?:\s*,\s*([^)]+))?\s*\)$", val)
+    if var_m:
+        resolved = css_vars.get(var_m.group(1), "").strip()
+        if resolved:
+            val = resolved
+        elif var_m.group(2):
+            val = var_m.group(2).strip()
+        else:
+            return None
+    m = re.match(r"^([0-9]+(?:\.[0-9]+)?)\s*(px|rem|em)$", val, re.IGNORECASE)
+    if not m:
+        return None
+    num = float(m.group(1))
+    unit = m.group(2).lower()
+    if unit == "px":
+        return num
+    if unit == "rem":
+        return num * 16.0
+    return num * parent_px
+
+
+def _extract_font_size_from_decls(decls: Dict[str, str]) -> Optional[str]:
+    if "font-size" in decls:
+        return decls["font-size"]
+    if "font" in decls:
+        m = re.search(r"([0-9]+(?:\.[0-9]+)?\s*(?:px|rem|em)|var\(\s*--[A-Za-z0-9_-]+(?:\s*,\s*[^)]+)?\s*\))", decls["font"], re.IGNORECASE)
+        if m:
+            return m.group(1)
+    return None
+
+
+def _resolve_tree_font_sizes(root: _StorefrontNode, css_chunks: Sequence[str]) -> None:
+    """Resolve inherited CSS font-size (px) for every node in _StorefrontNode tree."""
+    css_vars: Dict[str, str] = {}
+    font_rules: List[Tuple[int, str, str]] = []
+    order = 0
+    for chunk in css_chunks:
+        for sc, sel, decls in _parse_css_rules(_strip_css_comments(chunk)):
+            if sc != "base" and "max-width" in sc.lower():
+                continue
+            if sel in (":root", "html", "body"):
+                for k, v in decls.items():
+                    if k.startswith("--"):
+                        css_vars[k] = v
+            fs_raw = _extract_font_size_from_decls(decls)
+            if fs_raw:
+                font_rules.append((order, sel, fs_raw))
+                order += 1
+
+    def _walk(node: _StorefrontNode, parent_px: float) -> None:
+        best_key: Optional[Tuple[int, int, int, int]] = None
+        best_raw: Optional[str] = None
+        for idx, sel, fraw in font_rules:
+            spec = _match_css_selector(sel, node)
+            if spec is not None:
+                cand_key = (spec[0], spec[1], spec[2], idx)
+                if best_key is None or cand_key > best_key:
+                    best_key = cand_key
+                    best_raw = fraw
+        inline_style = node.attrs.get("style", "")
+        if inline_style:
+            inline_decls = _parse_css_decls(inline_style)
+            ifs = _extract_font_size_from_decls(inline_decls)
+            if ifs:
+                best_raw = ifs
+        px = _resolve_css_font_px(best_raw, css_vars, parent_px) if best_raw else None
+        node.resolved_font_px = px if px is not None else parent_px
+        for ch in node.children:
+            _walk(ch, node.resolved_font_px)
+
+    for top in root.children:
+        _walk(top, 16.0)
+
+
+def _find_matching_brace(toks: List[Tuple[str, str, bool]], open_idx: int) -> int:
+    n = len(toks)
+    depth = 1
+    j = open_idx + 1
+    while j < n and depth > 0:
+        if toks[j][1] == "{":
+            depth += 1
+        elif toks[j][1] == "}":
+            depth -= 1
+        j += 1
+    return j - 1
+
+
+def _find_matching_paren_back(toks: List[Tuple[str, str, bool]], close_idx: int) -> int:
+    depth = 1
+    j = close_idx - 1
+    while j >= 0 and depth > 0:
+        if toks[j][1] == ")":
+            depth += 1
+        elif toks[j][1] == "(":
+            depth -= 1
+        j -= 1
+    return j + 1
+
+
+def _is_cold_event_listener(toks: List[Tuple[str, str, bool]], fn_start: int) -> bool:
+    """Return True if a function expression starting at fn_start is passed directly to DOMContentLoaded/load."""
+    j = fn_start - 1
+    if j >= 0 and toks[j][1] == ",":
+        # Walk backwards to matching '(' of addEventListener(...)
+        depth = 0
+        k = j - 1
+        while k >= 0:
+            if toks[k][1] in (")", "]", "}"):
+                depth += 1
+            elif toks[k][1] in ("(", "[", "{"):
+                if depth == 0:
+                    break
+                depth -= 1
+            k -= 1
+        if k >= 1 and toks[k][1] == "(" and toks[k - 1][0] == "ident" and toks[k - 1][1] == "addEventListener":
+            if k + 1 < j and toks[k + 1][0] == "str":
+                evt = _unquote_js_string(toks[k + 1][1])
+                return evt in ("DOMContentLoaded", "load")
+    return False
+
+
+def _scan_cold_load_motion(
+    toks: List[Tuple[str, str, bool]],
+    idx_lbl: str,
+    findings: List[Dict[str, str]],
+) -> None:
+    """MAAT-19d: Flag requestAnimationFrame / setInterval called directly in cold-load JS bodies."""
+    n = len(toks)
+    scope_stack: List[bool] = [True]  # True => cold-load execution context
+
+    for i, (k, v, _) in enumerate(toks):
+        if k == "punct" and v == "{":
+            cur_cold = scope_stack[-1]
+            next_cold = cur_cold
+            if i >= 1 and toks[i - 1][1] == "=>":
+                # Arrow function body: locate param start and closing '}'
+                close_b = _find_matching_brace(toks, i)
+                fn_start = i - 2
+                if fn_start >= 0 and toks[fn_start][1] == ")":
+                    fn_start = _find_matching_paren_back(toks, fn_start)
+                if fn_start >= 1 and toks[fn_start - 1][1] == "async":
+                    fn_start -= 1
+                is_iife = (
+                    (close_b + 1 < n and toks[close_b + 1][1] == "(")
+                    or (close_b + 2 < n and toks[close_b + 1][1] == ")" and toks[close_b + 2][1] == "(")
+                )
+                next_cold = True if (is_iife or _is_cold_event_listener(toks, fn_start)) else False
+            elif i >= 1 and toks[i - 1][1] == ")":
+                open_p = _find_matching_paren_back(toks, i - 1)
+                if open_p >= 1 and toks[open_p - 1][1] == "function":
+                    close_b = _find_matching_brace(toks, i)
+                    fn_start = open_p - 2 if (open_p >= 2 and toks[open_p - 2][1] == "async") else (open_p - 1)
+                    is_iife = (
+                        (close_b + 1 < n and toks[close_b + 1][1] == "(")
+                        or (close_b + 2 < n and toks[close_b + 1][1] == ")" and toks[close_b + 2][1] == "(")
+                    )
+                    next_cold = True if (is_iife or _is_cold_event_listener(toks, fn_start)) else False
+                elif open_p >= 2 and toks[open_p - 1][0] == "ident" and toks[open_p - 2][1] == "function":
+                    fn_name = toks[open_p - 1][1]
+                    close_b = _find_matching_brace(toks, i)
+                    is_iife = (
+                        (close_b + 1 < n and toks[close_b + 1][1] == "(")
+                        or (close_b + 2 < n and toks[close_b + 1][1] == ")" and toks[close_b + 2][1] == "(")
+                    )
+                    next_cold = bool(_MAAT19_COLD_FN_RE.match(fn_name)) or is_iife
+                elif (
+                    open_p >= 1
+                    and toks[open_p - 1][0] == "ident"
+                    and toks[open_p - 1][1] not in _MAAT19_CTRL_KW
+                    and (open_p == 1 or toks[open_p - 2][1] in ("{", ",", ";") or toks[open_p - 2][0] == "ident")
+                ):
+                    fn_name = toks[open_p - 1][1]
+                    next_cold = bool(_MAAT19_COLD_FN_RE.match(fn_name))
+            scope_stack.append(next_cold)
+            continue
+        if k == "punct" and v == "}":
+            if len(scope_stack) > 1:
+                scope_stack.pop()
+            continue
+
+        if scope_stack[-1] and k == "ident" and v in ("requestAnimationFrame", "setInterval") and i + 1 < n and toks[i + 1][1] == "(":
+            prev_v = toks[i - 1][1] if i > 0 else ""
+            if prev_v not in (".", "?.") or (i >= 2 and toks[i - 2][1] in ("window", "globalThis")):
+                _adding_finding(
+                    findings,
+                    "MAAT-19",
+                    f"MAAT-19d: {idx_lbl}: cold-load {v}() called outside user interaction listener",
+                    suggested_fix=f"Defer {v}() until an explicit user interaction (click/play event) or remove background polling.",
+                )
+
+
+def _check_maat_19(
+    html: str,
+    css_chunks: Sequence[str],
+    tokenized_scripts: List[Tuple[Dict[str, Any], List[Tuple[str, str, bool]]]],
+    surface: str,
+    findings: List[Dict[str, str]],
+) -> None:
+    """MAAT-19 (STOREFRONT-INTEGRITY): Seven objective storefront gates (active ONLY when --surface storefront)."""
+    if surface != "storefront":
+        return
+
+    parser = _StorefrontParser()
+    parser.feed(html)
+    parser.close()
+
+    # MAAT-19a: At most 1 .st-act per [data-st] section, and exactly 1 in [data-st="1"]
+    st_nodes = [nd for nd in parser.all_nodes if "data-st" in nd.attrs]
+    hero_nodes = [nd for nd in st_nodes if nd.attrs.get("data-st", "").strip() == "1"]
+    if not hero_nodes:
+        _adding_finding(
+            findings,
+            "MAAT-19",
+            "MAAT-19a: Missing hero stage [data-st='1'] with 1 primary .st-act CTA",
+            suggested_fix="Wrap Stage 1 hero in <section class='st-hero' data-st='1'> with exactly one .st-act CTA.",
+        )
+
+    def _nearest_st(nd: _StorefrontNode) -> Optional[_StorefrontNode]:
+        cur = nd.parent
+        while cur is not None and cur.tag != "root":
+            if "data-st" in cur.attrs:
+                return cur
+            cur = cur.parent
+        return None
+
+    act_counts: Dict[int, int] = {id(nd): 0 for nd in st_nodes}
+    for nd in parser.all_nodes:
+        if "st-act" in nd.classes and not nd.in_membrane:
+            owner = _nearest_st(nd)
+            if owner is not None and id(owner) in act_counts:
+                act_counts[id(owner)] += 1
+
+    for nd in st_nodes:
+        st_val = nd.attrs.get("data-st", "").strip()
+        cnt = act_counts[id(nd)]
+        if cnt > 1:
+            _adding_finding(
+                findings,
+                "MAAT-19",
+                f"MAAT-19a: Stage [data-st={st_val!r}] has {cnt} .st-act primary CTAs (max 1)",
+                suggested_fix="Keep at most one .st-act primary button per [data-st] section; use .st-ghost text links for secondary actions.",
+            )
+        if st_val == "1" and cnt != 1:
+            _adding_finding(
+                findings,
+                "MAAT-19",
+                f"MAAT-19a: Hero stage [data-st='1'] must have exactly 1 .st-act primary CTA (found {cnt})",
+                suggested_fix="Provide exactly one .st-act CTA inside [data-st='1'].",
+            )
+
+    # MAAT-19b: Single source of offer facts (#st-offer JSON)
+    has_offer, offer, offer_err = _parse_storefront_json_island(html, "st-offer")
+    allowed_prices: Set[float] = set()
+    refund_days: Optional[float] = None
+    charge_val: Optional[float] = None
+    if not has_offer or offer is None:
+        _adding_finding(
+            findings,
+            "MAAT-19",
+            f"MAAT-19b: {offer_err}",
+            suggested_fix="Add <script type='application/json' id='st-offer'> with charge/chargedPrice, prices, refundDays, and devices.",
+        )
+    else:
+        raw_prices = offer.get("prices")
+        if not isinstance(raw_prices, list) or not raw_prices:
+            _adding_finding(
+                findings,
+                "MAAT-19",
+                "MAAT-19b: #st-offer.prices must be a non-empty JSON number list",
+                suggested_fix="Populate #st-offer.prices with every numeric $ amount shown on the retail page.",
+            )
+        else:
+            for p in raw_prices:
+                if isinstance(p, (int, float)) and not isinstance(p, bool):
+                    allowed_prices.add(round(float(p), 2))
+        raw_rd = offer.get("refundDays")
+        if not isinstance(raw_rd, (int, float)) or isinstance(raw_rd, bool) or raw_rd <= 0:
+            _adding_finding(
+                findings,
+                "MAAT-19",
+                "MAAT-19b: #st-offer.refundDays must be a positive number",
+                suggested_fix="Set #st-offer.refundDays to the single unified refund window (e.g. 30).",
+            )
+        else:
+            refund_days = float(raw_rd)
+        raw_charge = offer.get("chargedPrice") if "chargedPrice" in offer else offer.get("charge")
+        if isinstance(raw_charge, (int, float)) and not isinstance(raw_charge, bool) and raw_charge > 0:
+            charge_val = round(float(raw_charge), 2)
+
+        retail_text = _node_text(parser.root, exclude_membrane=True)
+        for dm in _DOLLAR_AMT_RE.finditer(retail_text):
+            amt = round(float(dm.group(1).replace(",", "")), 2)
+            if allowed_prices and amt not in allowed_prices:
+                _adding_finding(
+                    findings,
+                    "MAAT-19",
+                    f"MAAT-19b: Retail price {dm.group(0)!r} not listed in #st-offer.prices ({sorted(allowed_prices)})",
+                    suggested_fix="Keep all retail $ amounts synchronized with #st-offer.prices or move regional tables inside .st-membrane.",
+                )
+
+        if refund_days is not None:
+            all_visible = _node_text(parser.root, exclude_membrane=False)
+            seen_bad_days: Set[int] = set()
+            for sent in re.split(r"[.!?\n]+", all_visible):
+                if _REFUND_CTX_RE.search(sent):
+                    for day_m in _DAY_COUNT_RE.finditer(sent):
+                        d_val = int(day_m.group(1))
+                        if float(d_val) != refund_days and d_val not in seen_bad_days:
+                            seen_bad_days.add(d_val)
+                            _adding_finding(
+                                findings,
+                                "MAAT-19",
+                                f"MAAT-19b: Contradictory refund/guarantee window {day_m.group(0)!r} != #st-offer.refundDays ({int(refund_days)})",
+                                suggested_fix=f"Unify all refund and guarantee copy on {int(refund_days)} days.",
+                            )
+            for dm in _DAY_GUARANTEE_RE.finditer(all_visible):
+                d_val = int(dm.group(1))
+                if float(d_val) != refund_days and d_val not in seen_bad_days:
+                    seen_bad_days.add(d_val)
+                    _adding_finding(
+                        findings,
+                        "MAAT-19",
+                        f"MAAT-19b: Guarantee window {dm.group(0)!r} != #st-offer.refundDays ({int(refund_days)})",
+                        suggested_fix=f"Unify all refund and guarantee copy on {int(refund_days)} days.",
+                    )
+
+    # MAAT-19c: Retail membrane rule (outside .st-membrane: zero <code>/<pre>, mono CSS, MAAT-06/retail jargon)
+    for nd in parser.all_nodes:
+        if nd.tag in ("code", "pre") and not nd.in_membrane:
+            _adding_finding(
+                findings,
+                "MAAT-19",
+                f"MAAT-19c: <{nd.tag}> element appears outside .st-membrane on retail surface",
+                suggested_fix="Move <code>/<pre> technical blocks inside a collapsed <details class='st-membrane'> drawer.",
+            )
+
+    all_css_rules: List[Tuple[str, str, Dict[str, str]]] = []
+    for chunk in css_chunks:
+        all_css_rules.extend(_parse_css_rules(_strip_css_comments(chunk)))
+    for _, sel, decls in all_css_rules:
+        ff = (decls.get("font-family", "") + " " + decls.get("font", "")).lower()
+        if ("monospace" in ff or "--st-mono" in ff or "--maat-mono" in ff) and ".st-membrane" not in sel:
+            _adding_finding(
+                findings,
+                "MAAT-19",
+                f"MAAT-19c: CSS rule '{sel}' applies monospace font outside .st-membrane",
+                suggested_fix="Scope monospace font-family rules strictly under .st-membrane.",
+            )
+
+    retail_nodes_text = "\n".join(
+        " ".join(nd.own_text) for nd in parser.all_nodes if not nd.in_membrane and nd.own_text
+    )
+    for label, pat in JARGON_PATTERNS:
+        flags = 0 if label in _JARGON_CASE_SENSITIVE else re.IGNORECASE
+        m = re.search(pat, retail_nodes_text, flags=flags)
+        if m:
+            _adding_finding(
+                findings,
+                "MAAT-19",
+                f"MAAT-19c: Retail surface jargon '{label}' matched {m.group(0)!r} outside .st-membrane",
+                suggested_fix="Rewrite retail copy in plain buyer language or move technical details inside .st-membrane.",
+            )
+    for label, pat, flags in _RETAIL_JARGON_PATTERNS:
+        m = re.search(pat, retail_nodes_text, flags=flags)
+        if m:
+            _adding_finding(
+                findings,
+                "MAAT-19",
+                f"MAAT-19c: Retail developer/telemetry leak '{label}' matched {m.group(0)!r} outside .st-membrane",
+                suggested_fix="Keep API verbs, snake_case identifiers, codec/telemetry terms, and country-code lists inside .st-membrane.",
+            )
+
+    # MAAT-19d: Zero background motion
+    for mtag, mattrs in parser.media_nodes:
+        if "autoplay" in mattrs or "loop" in mattrs:
+            bad_attr = "autoplay" if "autoplay" in mattrs else "loop"
+            _adding_finding(
+                findings,
+                "MAAT-19",
+                f"MAAT-19d: <{mtag}> uses disallowed background motion attribute '{bad_attr}'",
+                suggested_fix="Remove autoplay and loop attributes from media elements.",
+            )
+        if mtag == "video":
+            if not mattrs.get("poster", "").strip():
+                _adding_finding(
+                    findings,
+                    "MAAT-19",
+                    "MAAT-19d: <video> missing required poster attribute",
+                    suggested_fix="Add a local data: URI poster image to <video> so no blank box or background load occurs.",
+                )
+            if mattrs.get("preload", "").strip().lower() != "none":
+                _adding_finding(
+                    findings,
+                    "MAAT-19",
+                    "MAAT-19d: <video> missing preload='none'",
+                    suggested_fix="Set preload='none' on <video> to prevent background media prefetch.",
+                )
+
+    combined_css = "\n".join(css_chunks)
+    if _KEYFRAMES_RE.search(combined_css):
+        has_interactive_anim = False
+        for _, sel, decls in all_css_rules:
+            anim_v = (decls.get("animation") or decls.get("animation-name") or "").strip().lower()
+            if anim_v and anim_v != "none":
+                if _INTERACTIVE_PSEUDO_RE.search(sel):
+                    has_interactive_anim = True
+                else:
+                    _adding_finding(
+                        findings,
+                        "MAAT-19",
+                        f"MAAT-19d: Selector '{sel}' uses CSS animation outside :hover/:focus/:active",
+                        suggested_fix="Restrict CSS @keyframes animations strictly to :hover/:focus/:active or remove background motion.",
+                    )
+        if not has_interactive_anim:
+            _adding_finding(
+                findings,
+                "MAAT-19",
+                "MAAT-19d: CSS declares @keyframes outside :hover/:focus/:active interaction states",
+                suggested_fix="Remove ambient @keyframes rules or attach them only to :hover/:focus/:active states.",
+            )
+    for nd in parser.all_nodes:
+        st_inline = nd.attrs.get("style", "")
+        if st_inline:
+            idecls = _parse_css_decls(st_inline)
+            anim_v = (idecls.get("animation") or idecls.get("animation-name") or "").strip().lower()
+            if anim_v and anim_v != "none":
+                _adding_finding(
+                    findings,
+                    "MAAT-19",
+                    f"MAAT-19d: Inline style on <{nd.tag}> declares ambient animation",
+                    suggested_fix="Remove inline CSS animations on storefront elements.",
+                )
+
+    for sc, toks in tokenized_scripts:
+        idx_lbl = sc.get("label") or f"script[{sc['index']}]@L{sc['line']}"
+        _scan_cold_load_motion(toks, idx_lbl, findings)
+
+    # MAAT-19e: Proof slot present in [data-st="3"]
+    proof_nodes = [nd for nd in st_nodes if nd.attrs.get("data-st", "").strip() == "3"]
+    proof_sec = [nd for nd in proof_nodes if nd.tag == "section"] or proof_nodes
+    if not proof_sec:
+        _adding_finding(
+            findings,
+            "MAAT-19",
+            "MAAT-19e: Missing Stage 3 proof section [data-st='3']",
+            suggested_fix="Add <section class='st-proof' data-st='3'> with .st-ba/.st-bars (before + after) and .st-limit.",
+        )
+    else:
+        has_ba_pair = False
+        has_limit = False
+        for pnode in proof_sec:
+            sub = _iter_subtree(pnode)
+            for cand in sub:
+                if "st-ba" in cand.classes or "st-bars" in cand.classes:
+                    cand_sub = _iter_subtree(cand)
+                    has_bef = any(c.attrs.get("data-side", "").strip().lower() == "before" for c in cand_sub)
+                    has_aft = any(c.attrs.get("data-side", "").strip().lower() == "after" for c in cand_sub)
+                    if has_bef and has_aft:
+                        has_ba_pair = True
+                if "st-limit" in cand.classes and _node_text(cand).strip():
+                    has_limit = True
+        if not has_ba_pair:
+            _adding_finding(
+                findings,
+                "MAAT-19",
+                "MAAT-19e: [data-st='3'] missing .st-ba or .st-bars with both [data-side='before'] and [data-side='after']",
+                suggested_fix="Include .st-ba or .st-bars with [data-side='before'] and [data-side='after'] inside [data-st='3'].",
+            )
+        if not has_limit:
+            _adding_finding(
+                findings,
+                "MAAT-19",
+                "MAAT-19e: [data-st='3'] missing non-empty .st-limit scope boundary",
+                suggested_fix="Add a visible <p class='st-limit'> stating where the product does not change much.",
+            )
+
+    # MAAT-19f: Promise ceiling ([data-claim="k"] vs #st-measured)
+    has_meas, measured, meas_err = _parse_storefront_json_island(html, "st-measured")
+    claim_nodes = [nd for nd in parser.all_nodes if "data-claim" in nd.attrs and not nd.in_membrane]
+    if not has_meas or measured is None:
+        _adding_finding(
+            findings,
+            "MAAT-19",
+            f"MAAT-19f: {meas_err}",
+            suggested_fix="Add <script type='application/json' id='st-measured'> mapping every [data-claim] key to {before, after}.",
+        )
+    elif not claim_nodes:
+        _adding_finding(
+            findings,
+            "MAAT-19",
+            "MAAT-19f: Storefront has zero [data-claim] elements anchored to #st-measured",
+            suggested_fix="Tag measured retail claims with data-claim='<key>' matching #st-measured.",
+        )
+    else:
+        for cnode in claim_nodes:
+            ckey = cnode.attrs.get("data-claim", "").strip()
+            entry = measured.get(ckey) if ckey else None
+            if not isinstance(entry, dict) or not isinstance(entry.get("before"), (int, float)) or not isinstance(entry.get("after"), (int, float)):
+                _adding_finding(
+                    findings,
+                    "MAAT-19",
+                    f"MAAT-19f: [data-claim={ckey!r}] references missing or invalid #st-measured entry",
+                    suggested_fix=f"Add numeric before/after entry '{ckey}' to #st-measured JSON.",
+                )
+                continue
+            raw_cval = cnode.attrs.get("data-claim-val", "").strip()
+            num_src = raw_cval if raw_cval else _node_text(cnode)
+            num_m = re.search(r"-?[0-9]+(?:\.[0-9]+)?", num_src)
+            if not num_m:
+                _adding_finding(
+                    findings,
+                    "MAAT-19",
+                    f"MAAT-19f: [data-claim={ckey!r}] has no numeric value or data-claim-val attribute",
+                    suggested_fix=f"Provide a numeric value or data-claim-val on [data-claim={ckey!r}].",
+                )
+                continue
+            cval = float(num_m.group(0))
+            bef = float(entry["before"])
+            aft = float(entry["after"])
+            direction = str(entry.get("dir") or "").strip().lower()
+            lower_is_better = (direction == "lower") or (not direction and aft < bef)
+            if lower_is_better and cval + 1e-9 < aft:
+                _adding_finding(
+                    findings,
+                    "MAAT-19",
+                    f"MAAT-19f: [data-claim={ckey!r}] value {cval:g} beats measured after={aft:g} (lower is better)",
+                    suggested_fix=f"Clamp [data-claim={ckey!r}] so it is >= measured after ({aft:g}).",
+                )
+            elif (not lower_is_better) and cval - 1e-9 > aft:
+                _adding_finding(
+                    findings,
+                    "MAAT-19",
+                    f"MAAT-19f: [data-claim={ckey!r}] value {cval:g} exceeds measured after={aft:g} (higher is better)",
+                    suggested_fix=f"Clamp [data-claim={ckey!r}] so it is <= measured after ({aft:g}).",
+                )
+
+    # MAAT-19g: Biggest price on the page must equal actual charge (#st-offer.chargedPrice / charge)
+    if charge_val is None:
+        _adding_finding(
+            findings,
+            "MAAT-19",
+            "MAAT-19g: #st-offer missing positive numeric chargedPrice / charge",
+            suggested_fix="Set #st-offer.charge (or chargedPrice) to the actual charged amount (e.g. 12).",
+        )
+    else:
+        _resolve_tree_font_sizes(parser.root, css_chunks)
+        price_hits: List[Tuple[float, float, bool, str]] = []
+        for nd in parser.all_nodes:
+            if nd.in_membrane or not nd.own_text:
+                continue
+            own = " ".join(nd.own_text)
+            for dm in _DOLLAR_AMT_RE.finditer(own):
+                amt = round(float(dm.group(1).replace(",", "")), 2)
+                tail = own[dm.end():dm.end() + 20]
+                is_mo = bool(_MONTHLY_EQUIV_RE.match(tail))
+                price_hits.append((nd.resolved_font_px, amt, is_mo, dm.group(0)))
+        if not price_hits:
+            _adding_finding(
+                findings,
+                "MAAT-19",
+                "MAAT-19g: No retail $ price found outside .st-membrane",
+                suggested_fix=f"Display the actual charge (${charge_val:g}) prominently in .st-price.",
+            )
+        else:
+            max_px = max(hit[0] for hit in price_hits)
+            top_hits = [hit for hit in price_hits if hit[0] >= max_px - 0.5]
+            bad_top = [hit for hit in top_hits if abs(hit[1] - charge_val) > 1e-6 or hit[2]]
+            if bad_top:
+                sample = bad_top[0]
+                _adding_finding(
+                    findings,
+                    "MAAT-19",
+                    f"MAAT-19g: Largest retail price {sample[3]!r} at {sample[0]:g}px does not match #st-offer actual charge ${charge_val:g}",
+                    suggested_fix=f"Make the actual charged amount (${charge_val:g}) the largest price on the page, never a /mo equivalent.",
+                )
+
 _HEX_COLOR_RE = re.compile(r"#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})\b")
 _KEYFRAMES_RE = re.compile(r"@keyframes\b", re.IGNORECASE)
 _REDUCED_MOTION_RE = re.compile(r"prefers-reduced-motion\s*:\s*reduce", re.IGNORECASE)
@@ -2427,11 +3286,13 @@ def run_self_audit(root_dir: Optional[Path] = None) -> Dict[str, Any]:
     findings: List[Dict[str, str]] = []
 
     # 1. Verify deterministic builds and strict byte budgets
-    bundle_specs = (
+    bundle_specs = [
         ("maat.js", "maat.min.js", build_maat.MAX_BUNDLE_BYTES, False),
         ("maat-kit.js", "maat-kit.min.js", build_maat.MAX_KIT_BYTES, True),
         ("maat-layout-lint.js", "maat-layout-lint.min.js", build_maat.MAX_LINT_BYTES, True),
-    )
+    ]
+    if (root / "maat-store.js").is_file() or hasattr(build_maat, "MAX_STORE_JS_BYTES"):
+        bundle_specs.append(("maat-store.js", "maat-store.min.js", getattr(build_maat, "MAX_STORE_JS_BYTES", 6144), True))
     for src_n, out_n, budget, inc in bundle_specs:
         res = build_maat.build_and_verify(
             src_path=root / src_n,
@@ -2461,11 +3322,28 @@ def run_self_audit(root_dir: Optional[Path] = None) -> Dict[str, Any]:
                 suggested_fix="Keep maat-tokens.css 100% ASCII, balanced braces, and <= 4096 bytes.",
             )
 
+    if (root / "maat-storefront.css").is_file() or hasattr(build_maat, "MAX_STOREFRONT_CSS_BYTES"):
+        st_css_res = build_maat.validate_css_tokens(
+            root / "maat-storefront.css",
+            max_bytes=getattr(build_maat, "MAX_STOREFRONT_CSS_BYTES", 4096),
+        )
+        if not st_css_res["ok"]:
+            for err in st_css_res["errors"]:
+                _adding_finding(
+                    findings,
+                    "MAAT-16",
+                    f"Storefront CSS check: {err}",
+                    suggested_fix="Keep maat-storefront.css 100% ASCII, balanced braces, and <= 4096 bytes.",
+                )
+
     # 2. Audit Maat's own Python/JS/CSS sources for ASCII, dot-clamp, XSS sinks, vendor hexes, and CDN URLs
     self_files = [
         "maat.js", "maat-kit.js", "maat-layout-lint.js", "maat-tokens.css",
         "build_maat.py", "maat_check.py",
     ]
+    for extra_asset in ("maat-store.js", "maat-storefront.css"):
+        if (root / extra_asset).is_file():
+            self_files.append(extra_asset)
     for extra_py in ("maat_forge.py", "maat_mirror.py", "maat_native_gen.py"):
         if (root / extra_py).is_file():
             self_files.append(extra_py)
@@ -2511,7 +3389,7 @@ def run_self_audit(root_dir: Optional[Path] = None) -> Dict[str, Any]:
                 rep = check_app(
                     ui_path=out_dir / "index.html",
                     server_path=None,
-                    surface="app",
+                    surface="storefront" if arch == "storefront" else "app",
                     maat_path=out_dir / "maat.min.js",
                     rule_prefix="MAAT",
                 )
@@ -2683,10 +3561,11 @@ def check_app(
     for sc, _ in tokenized_scripts:
         combined_texts.append((sc.get("label") or f"script[{sc['index']}]", sc["body"]))
     _check_maat_13(combined_texts, findings)
-    _check_maat_14(dom, css_chunks, findings)
+    _check_maat_14(dom, css_chunks, findings, scripts=scripts, surface=surface)
     _check_maat_15(dom, css_chunks, tokenized_scripts, findings)
     _check_maat_17(html, tokenized_scripts, surface, findings)
     _check_maat_18(css_chunks, findings)
+    _check_maat_19(html, css_chunks, tokenized_scripts, surface, findings)
 
     by_rule: Dict[str, int] = {}
     for f in findings:
@@ -2706,14 +3585,14 @@ def check_app(
 
 
 def main(argv: Optional[List[str]] = None, default_rule_prefix: str = "MAAT") -> int:
-    parser = argparse.ArgumentParser(description="Maat static validator (MAAT-01..MAAT-18)")
+    parser = argparse.ArgumentParser(description="Maat static validator (MAAT-01..MAAT-19)")
     parser.add_argument("--self", dest="self_audit", action="store_true", help="Run MAAT-16 self-immune audit on Maat itself")
     parser.add_argument("--ui", default=None, help="Path to UI .py or .html file")
     parser.add_argument("--server", default=None, help="Optional path to server .py file for route/header parity")
     parser.add_argument(
         "--surface",
         default="app",
-        choices=["app", "workspace", "studio", "openapi", "mail", "sign", "social", "finance", "developers", "live", "call", "vpn"],
+        choices=["app", "workspace", "studio", "openapi", "mail", "sign", "social", "finance", "developers", "live", "call", "vpn", "storefront"],
         help="Target app surface (default: app)",
     )
     parser.add_argument("--html-var", default=None, help="Python variable holding HTML (default: INDEX_HTML then APP_HTML)")

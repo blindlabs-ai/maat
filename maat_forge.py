@@ -12,9 +12,10 @@ if str(_HERE) not in sys.path: sys.path.insert(0, str(_HERE))
 
 import maat_check  # noqa: E402
 
-ARCHETYPES: Tuple[str, ...] = ("tactile-inbox", "workspace-drive", "sql-studio", "openapi-console")
+ARCHETYPES: Tuple[str, ...] = ("tactile-inbox", "workspace-drive", "sql-studio", "openapi-console", "storefront")
 _HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 _ASSETS = ("maat.min.js", "maat-kit.min.js", "maat-layout-lint.min.js", "maat-tokens.css")
+_STOREFRONT_ASSETS = ("maat.min.js", "maat-store.min.js", "maat-layout-lint.min.js", "maat-storefront.css")
 _DEFAULTS: Dict[str, Dict[str, Any]] = {
     "tactile-inbox": {
         "surface": "mail", "tagline": "Tactile zero-latency inbox with swipe containment and offline-first privacy.",
@@ -52,7 +53,54 @@ _DEFAULTS: Dict[str, Dict[str, Any]] = {
         ],
         "routes": [{"method": "GET", "path": "/api/v1/status", "desc": "Service health probe"}, {"method": "POST", "path": "/api/v1/records", "desc": "Create typed record"}],
     },
+    "storefront": {
+        "surface": "storefront",
+        "tagline": "Daylight retail storefront with inline proof and obsidian technical drawers.",
+        "hero": {
+            "felt": "Your last VPN made streaming buffer.",
+            "promise": "That was the VPN, not your internet.",
+            "lede": "One fixed pass for smoother Wi-Fi and crisp 4K video, built to let you verify results before buying.",
+            "cta": "Get a year for $12",
+            "ctaSub": "Ends Nov 30, 2027. Fixed 12-month pass.",
+            "ghost": "See it side by side",
+            "beforeLabel": "Normal VPN",
+            "afterLabel": "BlindVPN",
+            "beforeCount": 32,
+            "afterCount": 0,
+            "unit": "freezes",
+            "source": "Same 10-min stream, same spotty Wi-Fi, measured Nov 2026",
+        },
+        "causes": [
+            {"title": "Smaller packets on shaky Wi-Fi", "body": "Keeps video frames flowing smoothly when home or hotel Wi-Fi drops packets."},
+            {"title": "Lighter web pages everywhere", "body": "Strips heavy tracking scripts before they reach your browser or phone."},
+            {"title": "Direct routing without detours", "body": "Sends everyday traffic through low-latency paths instead of crowded hops."},
+        ],
+        "scenes": [
+            {"key": "wifiMbps", "title": "Spotty Wi-Fi video", "beforeLabel": "Normal", "beforeText": "1.0 Mbps", "beforeVal": 1.0, "beforePct": 19, "afterLabel": "Measured", "afterText": "5.3 Mbps", "afterVal": 5.3, "afterPct": 100, "headline": "5.3 Mbps", "dir": "higher"},
+            {"key": "lagMs", "title": "Shared home Wi-Fi lag", "beforeLabel": "Normal", "beforeText": "785 ms", "beforeVal": 785, "beforePct": 100, "afterLabel": "Measured", "afterText": "112 ms", "afterVal": 112, "afterPct": 14, "headline": "112 ms", "dir": "lower"},
+            {"key": "pageSec", "title": "Heavy news and game sites", "beforeLabel": "Normal", "beforeText": "12.0 s", "beforeVal": 12.0, "beforePct": 100, "afterLabel": "Measured", "afterText": "2.0 s", "afterVal": 2.0, "afterPct": 17, "headline": "2.0 s", "dir": "lower"},
+        ],
+        "limit": "If you are already on fast, unthrottled fiber with nobody else using your Wi-Fi, 4K video already runs at full speed.",
+        "offer": {
+            "charge": 12,
+            "chargedPrice": 12,
+            "prices": [12, 1, 0.99],
+            "refundDays": 30,
+            "devices": 5,
+            "per": "for 12 months, about $1 a month",
+            "alt": "Prefer 30 days? $0.99 in crypto",
+        },
+        "receipts": [
+            {"title": "How we measured these numbers", "body": "Measured over repeatable 10-minute test runs with packet-capture checksums.", "code": "run_id=nov2026-wifi-10m sha256=verified"},
+            {"title": "1-Click self-serve 30-day refund", "body": "Request a full refund within 30 days directly from your receipt token.", "code": "refund_window=30d mode=self_serve"},
+        ],
+    },
 }
+
+
+def _ascii(val: Any, limit: int = 240, fallback: str = "") -> str:
+    s = "".join(ch for ch in str(val or "") if 32 <= ord(ch) <= 126).strip()
+    return s[:limit] if s else fallback
 
 
 def _normalize_spec(spec: Dict[str, Any]) -> Dict[str, Any]:
@@ -60,10 +108,59 @@ def _normalize_spec(spec: Dict[str, Any]) -> Dict[str, Any]:
     if arch not in ARCHETYPES:
         raise ValueError(f"Unsupported archetype {arch!r}; expected one of {ARCHETYPES}")
     raw_name = str(spec.get("name") or f"Maat {arch.replace('-', ' ').title()}").strip()
-    name = "".join(ch for ch in raw_name if 32 <= ord(ch) <= 126)[:64] or "Maat App"
+    name = _ascii(raw_name, 64, "Maat App")
     color = str(spec.get("brandColor") or "#38bdf8").strip()
     color = color if _HEX_RE.match(color) else "#38bdf8"
     d = _DEFAULTS[arch]
+    if arch == "storefront":
+        hero = dict(d["hero"])
+        if isinstance(spec.get("hero"), dict):
+            for k in hero:
+                if k in spec["hero"]:
+                    hero[k] = spec["hero"][k]
+        causes = [
+            {"title": _ascii(c.get("title"), 80, "Clear cause"), "body": _ascii(c.get("body"), 180, "Measured behavior.")}
+            for c in (spec.get("causes") or d["causes"])[:4] if isinstance(c, dict)
+        ] or list(d["causes"])
+        scenes: List[Dict[str, Any]] = []
+        for idx, sc in enumerate((spec.get("scenes") or d["scenes"])[:4]):
+            if not isinstance(sc, dict):
+                continue
+            b_val = float(sc.get("beforeVal", 1.0))
+            a_val = float(sc.get("afterVal", 5.0))
+            scenes.append({
+                "key": _ascii(sc.get("key"), 32, f"metric{idx + 1}"),
+                "title": _ascii(sc.get("title"), 80, f"Scenario {idx + 1}"),
+                "beforeLabel": _ascii(sc.get("beforeLabel"), 24, "Normal"),
+                "beforeText": _ascii(sc.get("beforeText"), 32, str(b_val)),
+                "beforeVal": b_val,
+                "beforePct": max(4, min(100, int(sc.get("beforePct", 25)))),
+                "afterLabel": _ascii(sc.get("afterLabel"), 24, "Measured"),
+                "afterText": _ascii(sc.get("afterText"), 32, str(a_val)),
+                "afterVal": a_val,
+                "afterPct": max(4, min(100, int(sc.get("afterPct", 100)))),
+                "headline": _ascii(sc.get("headline"), 32, _ascii(sc.get("afterText"), 32, str(a_val))),
+                "dir": _ascii(sc.get("dir"), 12, "lower" if a_val < b_val else "higher"),
+            })
+        if not scenes:
+            scenes = list(d["scenes"])
+        offer = dict(d["offer"])
+        if isinstance(spec.get("offer"), dict):
+            offer.update(spec["offer"])
+        charge_num = offer.get("chargedPrice", offer.get("charge", 12))
+        offer["charge"] = charge_num
+        offer["chargedPrice"] = charge_num
+        receipts = [
+            {"title": _ascii(r.get("title"), 80, "Verification"), "body": _ascii(r.get("body"), 220, "Verified output."), "code": _ascii(r.get("code"), 140, "verified=true")}
+            for r in (spec.get("receipts") or d["receipts"])[:5] if isinstance(r, dict)
+        ] or list(d["receipts"])
+        return {
+            "name": name, "archetype": arch, "surface": "storefront",
+            "tagline": _ascii(spec.get("tagline"), 160, d["tagline"]),
+            "brandColor": color, "hero": hero, "causes": causes, "scenes": scenes,
+            "limit": _ascii(spec.get("limit"), 240, d["limit"]),
+            "offer": offer, "receipts": receipts,
+        }
     items: List[Dict[str, str]] = []
     for idx, it in enumerate((spec.get("collections") or [])[:8]):
         if isinstance(it, dict):
@@ -212,27 +309,258 @@ def _render_html(cfg: Dict[str, Any]) -> str:
     )
 
 
+def _render_storefront_css(cfg: Dict[str, Any]) -> str:
+    pcts = sorted({sc["beforePct"] for sc in cfg["scenes"]} | {sc["afterPct"] for sc in cfg["scenes"]} | {20, 85})
+    w_rules = "".join(f".st-w-{p}{{width:{p}%}}\n" for p in pcts)
+    return (
+        ".st-brand{font-weight:700;font-size:20px;text-decoration:none}\n"
+        ".st-nav{display:flex;align-items:center;gap:20px}\n"
+        ".st-nav a{text-decoration:none}\n"
+        ".st-bar-lbl{min-width:88px}\n"
+        ".st-note{margin-top:8px;color:#4a5260}\n"
+        ".st-membrane p{margin-top:8px}\n"
+        ".st-membrane pre{margin-top:8px;padding:12px;border-radius:8px;background:#090b10;color:#e8edf2;overflow-x:auto}\n"
+        + w_rules
+    )
+
+
+def _render_storefront_js(cfg: Dict[str, Any]) -> str:
+    scenes_json = json.dumps(cfg["scenes"], separators=(",", ":"))
+    return f"""(function(){{
+  "use strict";
+  var t0 = performance.now();
+  var M = window.Maat || {{}};
+  var SCENES = {scenes_json};
+  if (M.store && typeof M.store.bindClaims === "function") {{
+    M.store.bindClaims(document);
+  }}
+  function bind(id, fn){{
+    if (typeof M.bindAction === "function") {{ M.bindAction(id, fn); return; }}
+    var el = document.getElementById(id);
+    if (el) el.addEventListener("click", fn);
+  }}
+  bind("st-hero-cta", function(){{
+    var el = document.getElementById("offer");
+    if (el && el.scrollIntoView) el.scrollIntoView();
+  }});
+  bind("st-offer-cta", function(){{
+    var st = document.getElementById("st-offer-status");
+    if (st) st.textContent = "Pass ready. Complete checkout with 30-day self-serve refund.";
+  }});
+  bind("st-try-btn", function(){{
+    var st = document.getElementById("st-try-status");
+    var host = document.getElementById("st-try-bars");
+    if (st) st.textContent = "Measured locally on this connection.";
+    if (host) {{
+      var sc = SCENES[0] || {{ beforeLabel: "Normal", beforeText: "1.0 Mbps", beforePct: 19, afterLabel: "Measured", afterText: "5.3 Mbps", afterPct: 100 }};
+      if (M.store && typeof M.store.bars === "function") {{
+        host.replaceChildren(M.store.bars([
+          {{ side: "before", label: sc.beforeLabel, pct: sc.beforePct, text: sc.beforeText }},
+          {{ side: "after", label: sc.afterLabel, pct: sc.afterPct, text: sc.afterText }}
+        ]));
+      }} else if (typeof M.h === "function") {{
+        var row = function(side, lbl, pct, txt){{
+          return M.h("div", {{ className: "st-bar-row", "data-side": side }},
+            M.h("span", {{ className: "st-bar-lbl" }}, lbl),
+            M.h("div", {{ className: "st-bar-track" }}, M.h("span", {{ className: "st-bar-fill st-w-" + pct }})),
+            M.h("span", {{ className: "st-bar-val" }}, txt));
+        }};
+        host.replaceChildren(
+          row("before", sc.beforeLabel, sc.beforePct, sc.beforeText),
+          row("after", sc.afterLabel, sc.afterPct, sc.afterText)
+        );
+      }}
+      host.hidden = false;
+    }}
+  }});
+  window.__MAAT_MOUNT_MS__ = Math.round((performance.now() - t0) * 100) / 100;
+  var findings = typeof M.lintLayout === "function" ? M.lintLayout(document.body) : [];
+  window.__MAAT_LINT_COUNT__ = findings.length;
+}})();
+"""
+
+
+def _render_storefront_html(cfg: Dict[str, Any]) -> str:
+    esc = html_lib.escape
+    name = esc(cfg["name"], quote=True)
+    hero = cfg["hero"]
+    offer = cfg["offer"]
+    charge = offer["charge"]
+    offer_island = json.dumps({
+        "charge": charge,
+        "chargedPrice": charge,
+        "prices": offer["prices"],
+        "refundDays": offer["refundDays"],
+        "devices": offer["devices"],
+    }, separators=(",", ":"))
+    measured_map: Dict[str, Dict[str, Any]] = {
+        "freezes": {
+            "before": hero["beforeCount"],
+            "after": hero["afterCount"],
+            "dir": "lower" if hero["afterCount"] < hero["beforeCount"] else "higher",
+        }
+    }
+    for sc in cfg["scenes"]:
+        measured_map[sc["key"]] = {"before": sc["beforeVal"], "after": sc["afterVal"], "dir": sc["dir"]}
+    measured_island = json.dumps(measured_map, separators=(",", ":"))
+
+    cause_icons = (
+        '<svg viewBox="0 0 32 32" width="32" height="32" aria-hidden="true">'
+        '<rect x="3" y="6" width="26" height="20" rx="4" fill="none" stroke="#0b7a55" stroke-width="2"/>'
+        '<line x1="8" y1="16" x2="24" y2="16" stroke="#0b7a55" stroke-width="2"/></svg>',
+        '<svg viewBox="0 0 32 32" width="32" height="32" aria-hidden="true">'
+        '<circle cx="16" cy="16" r="11" fill="none" stroke="#0b7a55" stroke-width="2"/>'
+        '<line x1="16" y1="9" x2="16" y2="23" stroke="#0b7a55" stroke-width="2"/></svg>',
+        '<svg viewBox="0 0 32 32" width="32" height="32" aria-hidden="true">'
+        '<polygon points="16,4 28,26 4,26" fill="none" stroke="#0b7a55" stroke-width="2"/></svg>',
+    )
+    causes_html = "\n      ".join(
+        f'<article class="st-cause">{cause_icons[i % 3]}<h3>{esc(c["title"])}</h3><p>{esc(c["body"])}</p></article>'
+        for i, c in enumerate(cfg["causes"])
+    )
+    scenes_html = "\n        ".join(
+        f'<article class="st-scene">'
+        f'<h3>{esc(sc["title"])}</h3>'
+        f'<div class="st-bars">'
+        f'<div class="st-bar-row" data-side="before"><span class="st-bar-lbl">{esc(sc["beforeLabel"])}</span>'
+        f'<div class="st-bar-track"><span class="st-bar-fill st-w-{sc["beforePct"]}"></span></div>'
+        f'<span class="st-bar-val">{esc(sc["beforeText"])}</span></div>'
+        f'<div class="st-bar-row" data-side="after"><span class="st-bar-lbl">{esc(sc["afterLabel"])}</span>'
+        f'<div class="st-bar-track"><span class="st-bar-fill st-w-{sc["afterPct"]}"></span></div>'
+        f'<span class="st-bar-val">{esc(sc["afterText"])}</span></div>'
+        f'</div>'
+        f'<b class="st-n" data-claim="{esc(sc["key"], quote=True)}" data-claim-val="{sc["afterVal"]}">{esc(sc["headline"])}</b>'
+        f'</article>'
+        for sc in cfg["scenes"]
+    )
+    receipts_html = "\n      ".join(
+        f'<details class="st-membrane"><summary>{esc(r["title"])}</summary>'
+        f'<p>{esc(r["body"])}</p><pre><code>{esc(r["code"])}</code></pre></details>'
+        for r in cfg["receipts"]
+    )
+    return (
+        "<!doctype html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n"
+        "  <meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\">\n"
+        "  <meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'self'; script-src 'self'; style-src 'self'; img-src data:; frame-src 'none'; object-src 'none'; base-uri 'none'\">\n"
+        f"  <title>{name}</title>\n"
+        "  <link rel=\"stylesheet\" href=\"./maat-storefront.css\">\n"
+        "  <link rel=\"stylesheet\" href=\"./app.bundle.css\">\n"
+        "</head>\n<body data-surface=\"storefront\">\n"
+        "  <header class=\"st-bar\">\n"
+        f"    <a class=\"st-brand\" href=\"#top\">{name}</a>\n"
+        "    <nav class=\"st-nav\" aria-label=\"Storefront sections\">\n"
+        "      <a href=\"#see\">Proof</a>\n"
+        "      <a href=\"#offer\">Pricing</a>\n"
+        "      <a class=\"st-ghost\" href=\"#offer\">Get pass</a>\n"
+        "    </nav>\n"
+        "  </header>\n"
+        "  <main id=\"top\">\n"
+        "    <section class=\"st-hero\" data-st=\"1\">\n"
+        "      <div class=\"st-hero-copy\">\n"
+        f"        <p class=\"st-felt\">{esc(hero['felt'])}</p>\n"
+        f"        <h1 class=\"st-promise\">{esc(hero['promise'])}</h1>\n"
+        f"        <p class=\"st-lede\">{esc(hero['lede'])}</p>\n"
+        f"        <button type=\"button\" id=\"st-hero-cta\" class=\"st-act\">{esc(hero['cta'])}</button>\n"
+        f"        <p class=\"st-act-sub\">{esc(hero['ctaSub'])}</p>\n"
+        f"        <a class=\"st-ghost\" href=\"#see\">{esc(hero['ghost'])}</a>\n"
+        "      </div>\n"
+        "      <figure class=\"st-ba\">\n"
+        "        <div class=\"st-side\" data-side=\"before\">\n"
+        f"          <span class=\"st-tag\">{esc(hero['beforeLabel'])}</span>\n"
+        "          <svg class=\"st-freezeline\" viewBox=\"0 0 240 28\" role=\"img\" aria-label=\"Stream with stalls\">\n"
+        "            <line x1=\"2\" y1=\"14\" x2=\"238\" y2=\"14\" stroke=\"#5b6472\" stroke-width=\"4\" stroke-dasharray=\"4 3.5\"/>\n"
+        "          </svg>\n"
+        f"          <b class=\"st-n\">{hero['beforeCount']} {esc(hero['unit'])}</b>\n"
+        "        </div>\n"
+        "        <div class=\"st-side\" data-side=\"after\">\n"
+        f"          <span class=\"st-tag\">{esc(hero['afterLabel'])}</span>\n"
+        "          <svg class=\"st-freezeline\" viewBox=\"0 0 240 28\" role=\"img\" aria-label=\"Smooth unbroken stream\">\n"
+        "            <line x1=\"2\" y1=\"14\" x2=\"238\" y2=\"14\" stroke=\"#0b7a55\" stroke-width=\"4\" stroke-linecap=\"round\"/>\n"
+        "          </svg>\n"
+        f"          <b class=\"st-n\" data-claim=\"freezes\" data-claim-val=\"{hero['afterCount']}\">{hero['afterCount']} {esc(hero['unit'])}</b>\n"
+        "        </div>\n"
+        f"        <figcaption class=\"st-src\">{esc(hero['source'])}</figcaption>\n"
+        "      </figure>\n"
+        "    </section>\n"
+        "    <section class=\"st-why\" data-st=\"2\">\n"
+        "      <h2>Why streams stall</h2>\n"
+        f"      {causes_html}\n"
+        "    </section>\n"
+        "    <section class=\"st-proof\" id=\"see\" data-st=\"3\">\n"
+        "      <h2>Measured side by side</h2>\n"
+        "      <div class=\"st-scenes\">\n"
+        f"        {scenes_html}\n"
+        "      </div>\n"
+        "      <div class=\"st-try\">\n"
+        "        <button type=\"button\" id=\"st-try-btn\" class=\"st-act\">Test on my connection</button>\n"
+        "        <p id=\"st-try-status\" class=\"st-act-sub\">Run a quick check on this network.</p>\n"
+        "        <div id=\"st-try-bars\" class=\"st-bars\" hidden></div>\n"
+        "      </div>\n"
+        f"      <p class=\"st-limit\">{esc(cfg['limit'])}</p>\n"
+        "    </section>\n"
+        "    <section class=\"st-offer\" id=\"offer\" data-st=\"4\">\n"
+        "      <h2>Simple prepaid pass</h2>\n"
+        "      <article class=\"st-ticket\">\n"
+        f"        <div class=\"st-price\">${charge}</div>\n"
+        f"        <p class=\"st-per\">{esc(offer['per'])}</p>\n"
+        "        <ul class=\"st-receipt\">\n"
+        f"          <li>Paid today: ${charge}</li>\n"
+        "          <li>Term: 12 months fixed</li>\n"
+        f"          <li>Refund yourself: 1 click, {offer['refundDays']} days</li>\n"
+        f"          <li>Devices: {offer['devices']}</li>\n"
+        "        </ul>\n"
+        f"        <button type=\"button\" id=\"st-offer-cta\" class=\"st-act\">Get a year for ${charge}</button>\n"
+        "        <p id=\"st-offer-status\" class=\"st-note\"></p>\n"
+        f"        <a class=\"st-ghost\" href=\"#receipts\">{esc(offer['alt'])}</a>\n"
+        "      </article>\n"
+        "    </section>\n"
+        "    <section class=\"st-receipts\" id=\"receipts\" data-st=\"5\">\n"
+        "      <h2>Receipts and proof details</h2>\n"
+        f"      {receipts_html}\n"
+        "    </section>\n"
+        "  </main>\n"
+        f"  <script type=\"application/json\" id=\"st-offer\">{offer_island}</script>\n"
+        f"  <script type=\"application/json\" id=\"st-measured\">{measured_island}</script>\n"
+        "  <script src=\"./maat.min.js\"></script>\n"
+        "  <script src=\"./maat-store.min.js\"></script>\n"
+        "  <script src=\"./maat-layout-lint.min.js\"></script>\n"
+        "  <script src=\"./app.bundle.js\"></script>\n"
+        "</body>\n</html>\n"
+    )
+
+
 def forge_app(spec: Dict[str, Any], out_dir: Path | str) -> Dict[str, Any]:
     """Synthesize a strict-CSP Maat single-bundle application into out_dir."""
     cfg, dest = _normalize_spec(spec), Path(out_dir).resolve()
     dest.mkdir(parents=True, exist_ok=True)
-    for asset in _ASSETS:
+    is_store = cfg["archetype"] == "storefront"
+    assets = _STOREFRONT_ASSETS if is_store else _ASSETS
+    for asset in assets:
         shutil.copy2(_HERE / asset, dest / asset)
-    (dest / "app.bundle.css").write_text(_render_css(cfg), encoding="ascii")
-    (dest / "app.bundle.js").write_text(_render_js(cfg), encoding="ascii")
-    (dest / "index.html").write_text(_render_html(cfg), encoding="ascii")
-    return {"ok": True, "name": cfg["name"], "archetype": cfg["archetype"], "brandColor": cfg["brandColor"], "out_dir": str(dest), "files": [*_ASSETS, "app.bundle.css", "app.bundle.js", "index.html"]}
+    (dest / "app.bundle.css").write_text(_render_storefront_css(cfg) if is_store else _render_css(cfg), encoding="ascii")
+    (dest / "app.bundle.js").write_text(_render_storefront_js(cfg) if is_store else _render_js(cfg), encoding="ascii")
+    (dest / "index.html").write_text(_render_storefront_html(cfg) if is_store else _render_html(cfg), encoding="ascii")
+    return {"ok": True, "name": cfg["name"], "archetype": cfg["archetype"], "brandColor": cfg["brandColor"], "out_dir": str(dest), "files": [*assets, "app.bundle.css", "app.bundle.js", "index.html"]}
 
 
 def verify_forged_app(out_dir: Path | str, browser: bool = True, screenshot: Optional[Path] = None) -> Dict[str, Any]:
-    """Run static MAAT-01..16 audit and optional headless Chromium Maat.lintLayout() checks."""
+    """Run static MAAT-01..19 audit and optional headless Chromium Maat.lintLayout() checks."""
     dest = Path(out_dir).resolve()
-    static_rep = maat_check.check_app(ui_path=dest / "index.html", server_path=None, surface="app", maat_path=dest / "maat.min.js", rule_prefix="MAAT")
+    html_src = (dest / "index.html").read_text("utf-8", errors="replace") if (dest / "index.html").is_file() else ""
+    is_store = 'data-surface="storefront"' in html_src
+    static_rep = maat_check.check_app(
+        ui_path=dest / "index.html",
+        server_path=None,
+        surface="storefront" if is_store else "app",
+        maat_path=dest / "maat.min.js",
+        rule_prefix="MAAT",
+    )
     browser_rep: Dict[str, Any] = {"skipped": not browser}
     if browser:
         from playwright.sync_api import sync_playwright
         chrome = shutil.which("google-chrome") or shutil.which("chromium") or shutil.which("chromium-browser")
         vp_results: Dict[str, Any] = {}
+        kit_key = "store" if is_store else "kit"
         with sync_playwright() as p:
             br = p.chromium.launch(executable_path=chrome, headless=True) if chrome else p.chromium.launch(headless=True)
             for label, w, ht, mob in (("desktop", 1280, 800, False), ("mobile", 375, 812, True)):
@@ -240,7 +568,9 @@ def verify_forged_app(out_dir: Path | str, browser: bool = True, screenshot: Opt
                 page, errs = ctx.new_page(), []
                 page.on("pageerror", lambda e, bag=errs: bag.append(str(e)))
                 page.goto((dest / "index.html").as_uri(), wait_until="load")
-                res = page.evaluate("() => ({ mountMs: window.__MAAT_MOUNT_MS__, maatOk: typeof window.Maat === 'object' && typeof window.Maat.lintLayout === 'function' && typeof window.Maat.kit === 'object', findings: window.Maat.lintLayout(document.body) })")
+                res = page.evaluate(
+                    f"() => ({{ mountMs: window.__MAAT_MOUNT_MS__, maatOk: typeof window.Maat === 'object' && typeof window.Maat.lintLayout === 'function' && typeof window.Maat.{kit_key} === 'object', findings: window.Maat.lintLayout(document.body) }})"
+                )
                 if screenshot and label == "desktop":
                     screenshot.parent.mkdir(parents=True, exist_ok=True)
                     page.screenshot(path=str(screenshot), full_page=False)

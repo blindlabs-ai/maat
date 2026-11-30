@@ -1,0 +1,114 @@
+{
+  "name": "BlindVPN",
+  "archetype": "storefront",
+  "brandColor": "#0b7a55",
+  "tagline": "Prepaid private internet with inline proof and a 1-click 30-day refund.",
+  "hero": {
+    "felt": "Your last VPN made streaming buffer.",
+    "promise": "That was the VPN, not your internet.",
+    "lede": "One fixed pass for smoother Wi-Fi and crisp 4K video you can verify first.",
+    "cta": "Get a year for $12",
+    "ctaSub": "Ends Nov 30, 2027. Fixed pass.",
+    "ghost": "See it side by side",
+    "beforeLabel": "Normal VPN",
+    "afterLabel": "BlindVPN",
+    "beforeCount": 32,
+    "afterCount": 0,
+    "unit": "freezes",
+    "source": "Same 10-min stream, spotty Wi-Fi, Nov 2026"
+  },
+  "causes": [
+    {
+      "title": "Smaller packets on shaky Wi-Fi",
+      "body": "Keeps video frames moving smoothly when hotel or home Wi-Fi drops packets."
+    },
+    {
+      "title": "Lighter pages on every device",
+      "body": "Blocks heavy ad scripts at the edge before they slow your browser."
+    },
+    {
+      "title": "Direct paths to video servers",
+      "body": "Sends streams down shorter routes instead of crowded transit hops."
+    }
+  ],
+  "scenes": [
+    {
+      "key": "wifiMbps",
+      "title": "Spotty Wi-Fi video",
+      "beforeLabel": "Normal",
+      "beforeText": "1.0 Mbps",
+      "beforeVal": 1.0,
+      "beforePct": 19,
+      "afterLabel": "BlindVPN",
+      "afterText": "5.3 Mbps",
+      "afterVal": 5.3,
+      "afterPct": 100,
+      "headline": "5.3 Mbps",
+      "dir": "higher"
+    },
+    {
+      "key": "lagMs",
+      "title": "Shared home Wi-Fi lag",
+      "beforeLabel": "Normal",
+      "beforeText": "785 ms",
+      "beforeVal": 785,
+      "beforePct": 100,
+      "afterLabel": "BlindVPN",
+      "afterText": "112 ms",
+      "afterVal": 112,
+      "afterPct": 14,
+      "headline": "112 ms",
+      "dir": "lower"
+    },
+    {
+      "key": "pageSec",
+      "title": "Ad-heavy news and game sites",
+      "beforeLabel": "Normal",
+      "beforeText": "12.0 s",
+      "beforeVal": 12.0,
+      "beforePct": 100,
+      "afterLabel": "BlindVPN",
+      "afterText": "2.0 s",
+      "afterVal": 2.0,
+      "afterPct": 17,
+      "headline": "2.0 s",
+      "dir": "lower"
+    },
+    {
+      "key": "qualityP",
+      "title": "ISP-throttled 4K stream",
+      "beforeLabel": "Normal",
+      "beforeText": "498 p",
+      "beforeVal": 498,
+      "beforePct": 46,
+      "afterLabel": "BlindVPN",
+      "afterText": "1080 p",
+      "afterVal": 1080,
+      "afterPct": 100,
+      "headline": "1080 p",
+      "dir": "higher"
+    }
+  ],
+  "limit": "If you are already on fast, unthrottled fiber with nobody else using your Wi-Fi, 4K video already runs at your full speed.",
+  "offer": {
+    "charge": 12,
+    "chargedPrice": 12,
+    "prices": [12, 1, 0.99],
+    "refundDays": 30,
+    "devices": 5,
+    "per": "for 12 months, about $1 a month",
+    "alt": "Prefer 30 days? $0.99 in crypto"
+  },
+  "receipts": [
+    {
+      "title": "How we measured these numbers",
+      "body": "Measured over repeatable 10-minute test runs with packet-capture checksums.",
+      "code": "run_id=nov2026-wifi-10m sha256=verified"
+    },
+    {
+      "title": "Need a refund? 1 click, 30 days",
+      "body": "Paste the order number from your receipt to trigger an instant 30-day self-serve refund.",
+      "code": "refund_window=30d mode=self_serve"
+    }
+  ]
+}

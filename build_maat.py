@@ -23,6 +23,8 @@ MAX_BUNDLE_BYTES = 28672
 MAX_KIT_BYTES = 16384
 MAX_TOKENS_BYTES = 4096
 MAX_LINT_BYTES = 8192
+MAX_STOREFRONT_CSS_BYTES = 4096
+MAX_STORE_JS_BYTES = 6144
 
 # Constructed dynamically so this file itself never contains raw sink literals.
 _FORBIDDEN_SUBSTRINGS: Tuple[Tuple[str, str], ...] = (
@@ -899,12 +901,27 @@ def main(argv: Optional[List[str]] = None) -> int:
         max_bytes=MAX_LINT_BYTES,
         inclusive=True,
     )
+    store_res = build_and_verify(
+        src_path=here / "maat-store.js",
+        out_path=here / "maat-store.min.js",
+        check_only=args.check,
+        sync_paths=[],
+        require_node=args.require_node,
+        max_bytes=MAX_STORE_JS_BYTES,
+        inclusive=True,
+    )
+    storefront_css_res = validate_css_tokens(
+        here / "maat-storefront.css",
+        max_bytes=MAX_STOREFRONT_CSS_BYTES,
+    )
 
     all_errors = (
         list(core_res["errors"])
         + list(kit_res["errors"])
         + list(tokens_res["errors"])
         + list(lint_res["errors"])
+        + list(store_res["errors"])
+        + list(storefront_css_res["errors"])
     )
     combined = {
         "ok": len(all_errors) == 0,
@@ -912,35 +929,35 @@ def main(argv: Optional[List[str]] = None) -> int:
         "kit": kit_res,
         "tokens": tokens_res,
         "lint": lint_res,
+        "store": store_res,
+        "storefront_css": storefront_css_res,
         "errors": all_errors,
     }
     if args.json:
         print(json.dumps(combined, indent=2))
     else:
-        if core_res["ok"]:
-            print(
-                f"OK: maat.min.js {core_res['min_bytes']} bytes "
-                f"(< {core_res['budget_bytes']}B, headroom {core_res['headroom_bytes']}B, "
-                f"sha256={core_res['sha256'][:16]})"
-            )
-        if kit_res["ok"]:
-            print(
-                f"OK: maat-kit.min.js {kit_res['min_bytes']} bytes "
-                f"(<= {kit_res['budget_bytes']}B, headroom {kit_res['headroom_bytes']}B, "
-                f"sha256={kit_res['sha256'][:16]})"
-            )
-        if tokens_res["ok"]:
-            print(
-                f"OK: maat-tokens.css {tokens_res['bytes']} bytes "
-                f"(<= {tokens_res['budget_bytes']}B, headroom {tokens_res['headroom_bytes']}B, "
-                f"sha256={tokens_res['sha256'][:16]})"
-            )
-        if lint_res["ok"]:
-            print(
-                f"OK: maat-layout-lint.min.js {lint_res['min_bytes']} bytes "
-                f"(<= {lint_res['budget_bytes']}B, headroom {lint_res['headroom_bytes']}B, "
-                f"sha256={lint_res['sha256'][:16]})"
-            )
+        for name, op, res in (
+            ("maat.min.js", "<", core_res),
+            ("maat-kit.min.js", "<=", kit_res),
+            ("maat-layout-lint.min.js", "<=", lint_res),
+            ("maat-store.min.js", "<=", store_res),
+        ):
+            if res["ok"]:
+                print(
+                    f"OK: {name} {res['min_bytes']} bytes "
+                    f"({op} {res['budget_bytes']}B, headroom {res['headroom_bytes']}B, "
+                    f"sha256={res['sha256'][:16]})"
+                )
+        for name, res in (
+            ("maat-tokens.css", tokens_res),
+            ("maat-storefront.css", storefront_css_res),
+        ):
+            if res["ok"]:
+                print(
+                    f"OK: {name} {res['bytes']} bytes "
+                    f"(<= {res['budget_bytes']}B, headroom {res['headroom_bytes']}B, "
+                    f"sha256={res['sha256'][:16]})"
+                )
         for err in all_errors:
             print(f"FAIL: {err}", file=sys.stderr)
     return 0 if combined["ok"] else 1

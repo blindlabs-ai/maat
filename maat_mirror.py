@@ -27,6 +27,138 @@ if str(_HERE) not in sys.path:
 import maat_check  # noqa: E402
 
 _FONT_SIZE_PX_RE = re.compile(r"font-size\s*:\s*([0-9]+(?:\.[0-9]+)?)\s*px\b", re.IGNORECASE)
+_ST_NEG_WORDS_RE = re.compile(
+    r"\b(?:zero|no|never|none|nothing|not|without|trap|traps|buffer|buffering|slow|stall|fail|risk|cannot|don't|won't)\b",
+    re.IGNORECASE,
+)
+_ST_SELF_PRAISE_RE = re.compile(
+    r"\b(?:honest(?:ly)?|skin in the game|we promise|trust us|ironclad|best-in-class|no-bs|crazy not to)\b",
+    re.IGNORECASE,
+)
+_ST_GREEN_HEX_RE = re.compile(r"(?:#0b7a55|#0b6e4f|#34d399|#10b981|var\(--st-go(?:-ink)?\))", re.IGNORECASE)
+
+
+def _count_syllables(word: str) -> int:
+    w = re.sub(r"[^a-z]", "", word.lower())
+    if not w:
+        return 0
+    if len(w) <= 3:
+        return 1
+    w = re.sub(r"(?:[^laeiouy]es|ed|[^laeiouy]e)$", "", w)
+    w = re.sub(r"^y", "", w)
+    groups = re.findall(r"[aeiouy]{1,2}", w)
+    return max(1, len(groups))
+
+
+def _storefront_mirror_metrics(html: str, css_chunks: List[str]) -> Dict[str, Any]:
+    """Compute non-blocking Five-Stage Mirror diagnostics for storefront HTML/CSS."""
+    parser = maat_check._StorefrontParser()
+    parser.feed(html)
+    parser.close()
+
+    def _has_st_ancestor(nd: maat_check._StorefrontNode) -> bool:
+        cur = nd.parent
+        while cur is not None and cur.tag != "root":
+            if "data-st" in cur.attrs:
+                return True
+            cur = cur.parent
+        return False
+
+    stage_nodes = [nd for nd in parser.all_nodes if "data-st" in nd.attrs and not _has_st_ancestor(nd)]
+    stage_sequence: List[int] = []
+    for nd in stage_nodes:
+        raw_st = nd.attrs.get("data-st", "").strip()
+        if raw_st.isdigit():
+            stage_sequence.append(int(raw_st))
+
+    hero_nodes = [nd for nd in stage_nodes if nd.attrs.get("data-st", "").strip() == "1"]
+    offer_nodes = [nd for nd in stage_nodes if nd.attrs.get("data-st", "").strip() == "4"]
+
+    anchors = 0
+    above_fold_words = 0
+    if hero_nodes:
+        h_sub = maat_check._iter_subtree(hero_nodes[0])
+        has_h1 = any(n.tag == "h1" or "st-promise" in n.classes for n in h_sub if not n.in_membrane)
+        has_cta = sum(1 for n in h_sub if "st-act" in n.classes and not n.in_membrane)
+        has_proof = any(("st-ba" in n.classes or "st-freezeline" in n.classes) and not n.in_membrane for n in h_sub)
+        extra_pills = sum(1 for n in h_sub if ("plan-pill" in n.classes or "price-accent" in n.classes) and not n.in_membrane)
+        anchors = (1 if has_h1 else 0) + has_cta + (1 if has_proof else 0) + extra_pills
+        hero_txt = maat_check._node_text(hero_nodes[0], exclude_membrane=True)
+        above_fold_words = len(re.findall(r"[A-Za-z0-9$]+(?:['.-][A-Za-z0-9]+)*", hero_txt))
+
+    neg_scope_parts: List[str] = []
+    for nd in hero_nodes + offer_nodes:
+        neg_scope_parts.append(maat_check._node_text(nd, exclude_membrane=True))
+    neg_scope_txt = " ".join(neg_scope_parts)
+    neg_words = re.findall(r"[A-Za-z0-9$]+(?:['.-][A-Za-z0-9]+)*", neg_scope_txt)
+    neg_hits = _ST_NEG_WORDS_RE.findall(neg_scope_txt)
+    negatives_per_100 = round(len(neg_hits) * 100.0 / max(len(neg_words), 1), 2)
+
+    retail_txt = maat_check._node_text(parser.root, exclude_membrane=True)
+    sentences = [s for s in re.split(r"[.!?]+", retail_txt) if s.strip()]
+    words = re.findall(r"[A-Za-z]+", retail_txt)
+    syllables = sum(_count_syllables(w) for w in words)
+    reading_grade = round(
+        0.39 * (len(words) / max(len(sentences), 1)) + 11.8 * (syllables / max(len(words), 1)) - 15.59,
+        2,
+    ) if words else 0.0
+
+    self_praise_hits = sorted({m.group(0).lower() for m in _ST_SELF_PRAISE_RE.finditer(retail_txt)})
+
+    green_roles: set[str] = set()
+    stage_bg: Dict[str, str] = {}
+    stage_sel_map = {
+        ".st-hero": "1",
+        ".st-why": "2",
+        ".st-proof": "3",
+        ".st-offer": "4",
+        ".st-receipts": "5",
+    }
+    for chunk in css_chunks:
+        for _, sel, decls in maat_check._parse_css_rules(maat_check._strip_css_comments(chunk)):
+            if sel in (":root", "html") or ".st-membrane" in sel:
+                continue
+            for st_cls, st_num in stage_sel_map.items():
+                if st_cls in sel and ("background" in decls or "background-color" in decls):
+                    stage_bg[st_num] = (decls.get("background-color") or decls.get("background") or "").lower()
+            for prop in ("color", "background", "background-color", "border-color"):
+                val = decls.get(prop, "")
+                if _ST_GREEN_HEX_RE.search(val):
+                    if ".st-act" in sel or "cta" in sel:
+                        green_roles.add("cta_fill")
+                    elif "after" in sel or ".st-scene" in sel or ".st-bar-fill" in sel:
+                        green_roles.add("after_values")
+                    elif ".st-receipt" in sel:
+                        green_roles.add("check_marks")
+                    else:
+                        green_roles.add(f"other:{sel}")
+
+    band_vals = [stage_bg.get(str(i), "") for i in range(1, 6)]
+    band_calm_alternation = len({b for b in band_vals if b}) >= 2 or any(
+        band_vals[i] != band_vals[i + 1] for i in range(4) if band_vals[i] or band_vals[i + 1]
+    )
+
+    return {
+        "attention_anchors_above_fold": anchors,
+        "green_roles": len(green_roles),
+        "green_role_names": sorted(green_roles),
+        "negatives_per_100_words": negatives_per_100,
+        "above_fold_words": above_fold_words,
+        "reading_grade": reading_grade,
+        "stage_sequence": stage_sequence,
+        "stages_in_order": stage_sequence == [1, 2, 3, 4, 5],
+        "self_praise_hits": self_praise_hits,
+        "band_calm_alternation": band_calm_alternation,
+        "targets": {
+            "attention_anchors_above_fold": "<= 3",
+            "green_roles": "<= 3",
+            "negatives_per_100_words": "<= 2.0",
+            "above_fold_words": "<= 60",
+            "reading_grade": "<= 8.0",
+            "stages_in_order": True,
+            "self_praise_hits": 0,
+        },
+    }
 
 
 def _decode_png_luma(png_path: Path) -> Optional[Tuple[int, int, List[float]]]:
@@ -152,11 +284,11 @@ def _spectral_balance_png(png_path: Path) -> Dict[str, Any]:
     }
 
 
-def mirror_ui(ui_path: Path, png_path: Optional[Path] = None) -> Dict[str, Any]:
+def mirror_ui(ui_path: Path, png_path: Optional[Path] = None, surface: str = "app") -> Dict[str, Any]:
     """Compute non-blocking perceptual harmony diagnostics for ui_path (+ optional screenshot)."""
     html, err = maat_check.extract_html_from_ui(ui_path)
     if err or html is None:
-        return {"advisory_only": True, "exit_code": 0, "error": err or "Could not load UI"}
+        return {"advisory_only": True, "exit_code": 0, "surface": surface, "error": err or "Could not load UI"}
 
     css_chunks, css_files = maat_check._load_local_css_chunks(html, ui_path)
     combined_css = "\n".join(css_chunks)
@@ -179,6 +311,7 @@ def mirror_ui(ui_path: Path, png_path: Optional[Path] = None) -> Dict[str, Any]:
     report: Dict[str, Any] = {
         "advisory_only": True,
         "exit_code": 0,
+        "surface": surface,
         "ui": str(ui_path),
         "css_files_scanned": len(css_files),
         "distinct_font_sizes_px": font_sizes,
@@ -189,6 +322,8 @@ def mirror_ui(ui_path: Path, png_path: Optional[Path] = None) -> Dict[str, Any]:
         "has_keyframes": has_kf,
         "reduced_motion_guarded": (not has_kf) or has_rm,
     }
+    if surface == "storefront":
+        report["storefront_mirror"] = _storefront_mirror_metrics(html, css_chunks)
     if png_path is not None and png_path.is_file():
         report["screenshot_spectrum"] = _spectral_balance_png(png_path)
     return report
@@ -197,18 +332,30 @@ def mirror_ui(ui_path: Path, png_path: Optional[Path] = None) -> Dict[str, Any]:
 def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(description="Maat.mirror() strictly non-blocking perceptual harmony mirror")
     ap.add_argument("--ui", required=True, help="Path to HTML or Python UI file")
+    ap.add_argument("--surface", default="app", choices=["app", "storefront"], help="Mirror diagnostic surface (default: app)")
     ap.add_argument("--png", default=None, help="Optional PNG screenshot for 2D spatial spectrum analysis")
     ap.add_argument("--json", action="store_true", help="Emit JSON output")
     args = ap.parse_args(argv)
-    rep = mirror_ui(Path(args.ui), Path(args.png) if args.png else None)
+    rep = mirror_ui(Path(args.ui), Path(args.png) if args.png else None, surface=args.surface)
     if args.json:
         print(json.dumps(rep, indent=2, sort_keys=True))
     else:
-        print(
-            f"MIRROR [advisory]: font_sizes={rep.get('font_size_count', 0)} "
+        line = (
+            f"MIRROR [advisory:{rep.get('surface', 'app')}]: font_sizes={rep.get('font_size_count', 0)} "
             f"apca_min_lc={rep.get('apca_min_lc')} "
             f"reduced_motion={rep.get('reduced_motion_guarded')}"
         )
+        sm = rep.get("storefront_mirror")
+        if isinstance(sm, dict):
+            line += (
+                f" anchors={sm.get('attention_anchors_above_fold')} "
+                f"green_roles={sm.get('green_roles')} "
+                f"neg_per_100={sm.get('negatives_per_100_words')} "
+                f"fold_words={sm.get('above_fold_words')} "
+                f"stages_ok={sm.get('stages_in_order')} "
+                f"self_praise={len(sm.get('self_praise_hits') or [])}"
+            )
+        print(line)
     # Anti-Strathern Safety Brake: ALWAYS return 0.
     return 0
 
