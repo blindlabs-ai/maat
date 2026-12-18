@@ -632,6 +632,53 @@ class TestMaatCheckCounterfactuals(unittest.TestCase):
             self.assertIn("MAAT-20c", joined)
             self.assertIn("MAAT-20d", joined)
 
+    def test_maat11_grid_spill_label_hijack_and_sibling_symmetry_with_cache_bust_css(self) -> None:
+        broken_css = (
+            ".form label { display: flex; flex-direction: column; gap: 4px; }\n"
+            ".row-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }\n"
+            ".inline-pill { display: inline-flex; align-items: center; gap: 4px; }\n"
+            ".hidden { display: none; }\n"
+            ".action-bar { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 10px; }\n"
+        )
+        broken_html = (
+            '<!doctype html><html><head><link rel="stylesheet" href="/static/app.css?v=12345"></head>'
+            '<body><form class="form"><div class="row-2">'
+            '<div id="leftCard"><div class="hidden"><input type="number" id="c1"></div></div>'
+            '<div id="rightCard"><div class="hidden"><input type="number" id="c2"></div>'
+            '<div><label class="inline-pill"><span>T2</span><input type="number" id="t2"><span>%</span></label></div>'
+            '</div></div>'
+            '<div id="bar" class="action-bar">'
+            '<input type="text" id="a"><input type="text" id="b"><input type="email" id="c"><button type="submit" id="go">Go</button>'
+            '</div></form></body></html>'
+        )
+        fixed_css = broken_css.replace(
+            "grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;",
+            "grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) auto;",
+        )
+        fixed_html = broken_html.replace(
+            '<div><label class="inline-pill"><span>T2</span><input type="number" id="t2"><span>%</span></label></div>',
+            "",
+        )
+        with tempfile.TemporaryDirectory(prefix="maat11_def_") as td:
+            root = Path(td)
+            (root / "static").mkdir()
+            (root / "static" / "app.css").write_text(broken_css, encoding="utf-8")
+            ui_p = root / "ui.html"
+            ui_p.write_text(broken_html, encoding="utf-8")
+            f_bad: List[Dict[str, str]] = []
+            mc._check_maat_11(broken_html, ui_p, [], f_bad)
+            joined = "\n".join(f["detail"] for f in f_bad)
+            self.assertIn("MAAT-11d:", joined)
+            self.assertIn("MAAT-11e:", joined)
+            self.assertIn("MAAT-11f:", joined)
+
+            (root / "static" / "app.css").write_text(fixed_css, encoding="utf-8")
+            ui_p.write_text(fixed_html, encoding="utf-8")
+            f_ok: List[Dict[str, str]] = []
+            mc._check_maat_11(fixed_html, ui_p, [], f_ok)
+            self.assertEqual(f_ok, [])
+            self.assertNotEqual(len(f_bad), len(f_ok))
+
 
 if __name__ == "__main__":
     unittest.main()

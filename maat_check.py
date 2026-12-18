@@ -1816,25 +1816,8 @@ def _check_maat_11(
     tokenized_scripts: List[Tuple[Dict[str, Any], List[Tuple[str, str, bool]]]],
     findings: List[Dict[str, str]],
 ) -> None:
-    """MAAT-11: Static CSS layout & overlap guard (flex-scroll shrink-clip, negative margins, fixed FAB clearance)."""
-    css_chunks: List[str] = [m.group(1) for m in _STYLE_BLOCK_RE.finditer(html)]
-    base_dir = ui_path.resolve().parent
-    for m in _LINK_CSS_RE.finditer(html):
-        attrs = m.group(1)
-        if not re.search(r'\brel\s*=\s*["\']?stylesheet\b', attrs, re.IGNORECASE):
-            continue
-        hm = re.search(r'\bhref\s*=\s*["\']([^"\']+)["\']', attrs, re.IGNORECASE)
-        if not hm:
-            continue
-        href = hm.group(1).strip()
-        if href.lower().startswith(("http://", "https://", "//", "data:")):
-            continue
-        css_p = (base_dir / href.lstrip("/")).resolve() if not href.startswith("./") else (base_dir / href).resolve()
-        if not css_p.is_file():
-            css_p = (base_dir / href).resolve()
-        if css_p.is_file():
-            css_chunks.append(css_p.read_text("utf-8", errors="replace"))
-
+    """MAAT-11: Static CSS layout & overlap guard (flex-scroll, neg margins, FAB clearance, grid spill, label hijack, row symmetry)."""
+    css_chunks, _ = _load_local_css_chunks(html, ui_path)
     if not css_chunks:
         return
 
@@ -1981,6 +1964,298 @@ def _check_maat_11(
                             "MAAT-11",
                             f"Scroll container '{p_sel}' ({sc}) lacks bottom padding clearance for fixed {fixed_bottom_bars[0]}",
                             suggested_fix=f"Add bottom padding (e.g. 'padding-bottom: calc(120px + env(safe-area-inset-bottom));') to {p_sel}",
+                        )
+
+    _check_maat11_grid_and_cascade_laws(html, base_map, findings)
+
+
+_CSS_HIDDEN_CLASS_RE = re.compile(r"(?:^|[-_])(?:hidden|collapsed|sr-only)(?:$|[-_])", re.IGNORECASE)
+_CSS_PSEUDO_STRIP_RE = re.compile(r"::?[a-zA-Z-]+(?:\([^)]*\))?")
+_CSS_SIMPLE_PART_RE = re.compile(r"(?:#[A-Za-z0-9_-]+|\.[A-Za-z0-9_-]+|^[A-Za-z][A-Za-z0-9-]*)")
+
+
+def _split_top_level_ws(val: str) -> List[str]:
+    tokens: List[str] = []
+    cur: List[str] = []
+    depth = 0
+    in_br = False
+    for ch in val:
+        if ch == "[":
+            in_br = True
+            continue
+        if ch == "]":
+            in_br = False
+            continue
+        if in_br:
+            continue
+        if ch == "(":
+            depth += 1
+            cur.append(ch)
+        elif ch == ")":
+            depth = max(0, depth - 1)
+            cur.append(ch)
+        elif ch.isspace() and depth == 0:
+            if cur:
+                tokens.append("".join(cur))
+                cur = []
+        else:
+            cur.append(ch)
+    if cur:
+        tokens.append("".join(cur))
+    return tokens
+
+
+def _parse_grid_track_spec(raw_gtc: str) -> Tuple[Optional[int], bool, bool]:
+    """Return (col_count, has_auto_track, is_equal_repeat) for explicit grid-template-columns."""
+    val = raw_gtc.replace("!important", "").strip().lower()
+    if not val or val in ("none", "subgrid", "masonry", "inherit", "initial", "unset"):
+        return None, False, False
+    if "auto-fill" in val or "auto-fit" in val:
+        return None, False, False
+    toks = _split_top_level_ws(val)
+    if not toks:
+        return None, False, False
+    count = 0
+    has_auto = False
+    is_repeat = False
+    for tok in toks:
+        m = re.match(r"^repeat\(\s*(\d+)\s*,\s*(.+)\)$", tok)
+        if m:
+            is_repeat = True
+            rep_n = int(m.group(1))
+            inner = _split_top_level_ws(m.group(2).strip())
+            count += rep_n * max(1, len(inner))
+            if any(t in ("auto", "max-content", "min-content") or t.startswith("fit-content(") for t in inner):
+                has_auto = True
+        else:
+            count += 1
+            if tok in ("auto", "max-content", "min-content") or tok.startswith("fit-content("):
+                has_auto = True
+    return count, has_auto, (is_repeat and len(toks) == 1)
+
+
+def _selector_specificity(sel: str) -> Tuple[int, int, int]:
+    clean = _CSS_PSEUDO_STRIP_RE.sub("", sel)
+    ids = len(re.findall(r"#[A-Za-z0-9_-]+", clean))
+    classes = len(re.findall(r"\.[A-Za-z0-9_-]+|\[[^\]]+\]", clean))
+    no_attr = re.sub(r"\[[^\]]+\]", " ", clean)
+    no_ic = re.sub(r"[#.][A-Za-z0-9_-]+", " ", no_attr)
+    tags = len(re.findall(r"\b[A-Za-z][A-Za-z0-9-]*\b", no_ic))
+    return (ids, classes, tags)
+
+
+def _node_matches_compound(node: _StorefrontNode, compound: str) -> bool:
+    c = _CSS_PSEUDO_STRIP_RE.sub("", compound).strip()
+    if not c or c == "*":
+        return True
+    if "[" in c:
+        c = re.sub(r"\[[^\]]+\]", "", c).strip()
+        if not c:
+            return False
+    m_tag = re.match(r"^([A-Za-z][A-Za-z0-9-]*)", c)
+    if m_tag and node.tag != m_tag.group(1).lower():
+        return False
+    for m_id in re.finditer(r"#([A-Za-z0-9_-]+)", c):
+        if node.id != m_id.group(1):
+            return False
+    for m_cl in re.finditer(r"\.([A-Za-z0-9_-]+)", c):
+        if m_cl.group(1) not in node.classes:
+            return False
+    return True
+
+
+def _node_matches_selector(node: _StorefrontNode, sel: str) -> bool:
+    s = sel.strip()
+    if not s or any(ch in s for ch in ("+", "~")):
+        return False
+    parts = [p for p in re.split(r"\s+", s.replace(">", " > ")) if p]
+    if not parts:
+        return False
+    cur: Optional[_StorefrontNode] = node
+    idx = len(parts) - 1
+    if not cur or not _node_matches_compound(cur, parts[idx]):
+        return False
+    idx -= 1
+    while idx >= 0:
+        direct = False
+        if parts[idx] == ">":
+            direct = True
+            idx -= 1
+            if idx < 0:
+                return False
+        want = parts[idx]
+        if direct:
+            cur = cur.parent if cur else None
+            if not cur or cur.tag == "root" or not _node_matches_compound(cur, want):
+                return False
+        else:
+            cur = cur.parent if cur else None
+            found = False
+            while cur and cur.tag != "root":
+                if _node_matches_compound(cur, want):
+                    found = True
+                    break
+                cur = cur.parent
+            if not found:
+                return False
+        idx -= 1
+    return True
+
+
+def _is_node_hidden(node: _StorefrontNode) -> bool:
+    if "hidden" in node.attrs:
+        return True
+    if node.tag == "input" and node.attrs.get("type", "").strip().lower() == "hidden":
+        return True
+    return any(_CSS_HIDDEN_CLASS_RE.search(c) for c in node.classes)
+
+
+def _node_desc(node: _StorefrontNode) -> str:
+    if node.id:
+        return f"{node.tag}#{node.id}"
+    if node.classes:
+        return f"{node.tag}.{sorted(node.classes)[0]}"
+    return node.tag
+
+
+def _check_maat11_grid_and_cascade_laws(
+    html: str,
+    base_map: Dict[str, Dict[str, str]],
+    findings: List[Dict[str, str]],
+) -> None:
+    """MAAT-11d/e/f: General CSS+HTML grid track spill, inline-label column hijack, and sibling card symmetry."""
+    dom = _StorefrontParser()
+    dom.feed(html)
+    dom.close()
+    if not dom.all_nodes:
+        return
+
+    # Pre-index base grid rules and label column-stacking rules.
+    action_grids: List[Tuple[str, int, str]] = []
+    equal_row_grids: List[Tuple[str, int]] = []
+    label_col_rules: List[Tuple[str, Tuple[int, int, int]]] = []
+    label_row_rules: List[Tuple[str, Tuple[int, int, int]]] = []
+    inline_flex_rules: List[Tuple[str, Tuple[int, int, int], str]] = []
+
+    for sel, decls in base_map.items():
+        disp = decls.get("display", "").replace("!important", "").strip().lower()
+        gtc = decls.get("grid-template-columns", "")
+        if disp == "grid" and gtc:
+            cnt, has_auto, is_eq_rep = _parse_grid_track_spec(gtc)
+            if cnt is not None and cnt >= 2:
+                if has_auto and not is_eq_rep:
+                    action_grids.append((sel, cnt, gtc.strip()))
+                elif not has_auto and (is_eq_rep or cnt in (2, 3)):
+                    equal_row_grids.append((sel, cnt))
+
+        fdir = decls.get("flex-direction", "").replace("!important", "").strip().lower()
+        fflow = decls.get("flex-flow", "").replace("!important", "").strip().lower()
+        is_col = fdir.startswith("column") or "column" in fflow
+        is_row = fdir.startswith("row") or ("row" in fflow and "column" not in fflow)
+        spec = _selector_specificity(sel)
+        if re.search(r"(?:^|[\s>])label(?:$|:)", sel.strip(), re.IGNORECASE):
+            if is_col:
+                label_col_rules.append((sel, spec))
+            elif is_row:
+                label_row_rules.append((sel, spec))
+        if disp in ("flex", "inline-flex") and not is_col:
+            inline_flex_rules.append((sel, spec, fdir))
+
+    # MAAT-11d: Grid action-row track overflow (orphan wrapped controls/CTA)
+    seen_11d: Set[Tuple[str, str]] = set()
+    for sel, col_cnt, gtc_str in action_grids:
+        for node in dom.all_nodes:
+            if _is_node_hidden(node) or not _node_matches_selector(node, sel):
+                continue
+            vis_kids = [c for c in node.children if not _is_node_hidden(c)]
+            if len(vis_kids) <= col_cnt or (len(vis_kids) % col_cnt == 0):
+                continue
+            has_btn = any(
+                c.tag == "button" or (c.tag == "input" and c.attrs.get("type", "").lower() == "submit")
+                for c in vis_kids
+            )
+            has_field = any(c.tag in ("input", "select", "textarea") for c in vis_kids)
+            if has_btn and has_field:
+                key = (sel, _node_desc(node))
+                if key not in seen_11d:
+                    seen_11d.add(key)
+                    _adding_finding(
+                        findings,
+                        "MAAT-11",
+                        f"MAAT-11d: Grid action row '{_node_desc(node)}' ({sel}) has {len(vis_kids)} controls in {col_cnt}-column grid-template-columns ('{gtc_str}'), wrapping CTA/inputs onto an orphan row",
+                        suggested_fix=f"Update {sel} grid-template-columns to {len(vis_kids)} tracks matching its {len(vis_kids)} direct controls",
+                    )
+
+    # MAAT-11e: CSS specificity hijack stacking an inline flex <label> vertically
+    seen_11e: Set[Tuple[str, str]] = set()
+    if label_col_rules:
+        for node in dom.all_nodes:
+            if node.tag != "label" or _is_node_hidden(node) or len(node.children) < 2:
+                continue
+            col_hits = [(s, sp) for s, sp in label_col_rules if _node_matches_selector(node, s)]
+            if not col_hits:
+                continue
+            max_col_sel, max_col_spec = max(col_hits, key=lambda x: x[1])
+            flex_hits = [(s, sp, fd) for s, sp, fd in inline_flex_rules if _node_matches_selector(node, s)]
+            if not flex_hits:
+                continue
+            # Check if any matching rule explicitly sets flex-direction: row with specificity >= max_col_spec
+            row_specs = [sp for s, sp in label_row_rules if _node_matches_selector(node, s)]
+            row_specs.extend(sp for _, sp, fd in flex_hits if fd.startswith("row"))
+            best_row_spec = max(row_specs) if row_specs else (0, 0, 0)
+            if max_col_spec > best_row_spec:
+                key = (max_col_sel, _node_desc(node))
+                if key not in seen_11e:
+                    seen_11e.add(key)
+                    _adding_finding(
+                        findings,
+                        "MAAT-11",
+                        f"MAAT-11e: Inline flex <label> '{_node_desc(node)}' is hijacked into vertical stacking by higher-specificity '{max_col_sel} {{ flex-direction: column }}' (spec {max_col_spec} > {best_row_spec})",
+                        suggested_fix=f"Use a non-<label> inline container or override flex-direction: row with specificity >= {max_col_spec} on {_node_desc(node)}",
+                    )
+
+    # MAAT-11f: Side-by-side equal-column card row symmetry (exposed input strip next to collapsed custom drawer)
+    def _card_input_profile(card: _StorefrontNode) -> Tuple[bool, int]:
+        has_hidden_custom = False
+        vis_inputs = 0
+        stack: List[Tuple[_StorefrontNode, bool]] = [(c, _is_node_hidden(c)) for c in card.children]
+        while stack:
+            cur, in_hid = stack.pop()
+            hid_now = in_hid or _is_node_hidden(cur)
+            if cur.tag in ("input", "select"):
+                if cur.attrs.get("type", "").strip().lower() != "hidden":
+                    if hid_now:
+                        has_hidden_custom = True
+                    else:
+                        vis_inputs += 1
+            for ch in cur.children:
+                stack.append((ch, hid_now))
+        return has_hidden_custom, vis_inputs
+
+    seen_11f: Set[Tuple[str, str]] = set()
+    for sel, col_cnt in equal_row_grids:
+        if col_cnt not in (2, 3):
+            continue
+        for node in dom.all_nodes:
+            if _is_node_hidden(node) or not _node_matches_selector(node, sel):
+                continue
+            cards = [c for c in node.children if not _is_node_hidden(c) and c.tag in ("div", "section", "article")]
+            if len(cards) < 2 or len(cards) > col_cnt:
+                continue
+            profiles = [(c, *_card_input_profile(c)) for c in cards]
+            chip_only = [c for c, _hc, vi in profiles if vi == 0]
+            if not chip_only:
+                continue
+            for c, hc, vi in profiles:
+                if hc and vi > 0:
+                    key = (sel, _node_desc(c))
+                    if key not in seen_11f:
+                        seen_11f.add(key)
+                        _adding_finding(
+                            findings,
+                            "MAAT-11",
+                            f"MAAT-11f: Side-by-side card '{_node_desc(c)}' in '{sel}' exposes {vi} always-visible input(s) alongside its collapsed custom drawer while sibling '{_node_desc(chip_only[0])}' has 0 visible inputs",
+                            suggested_fix=f"Move exposed inputs in {_node_desc(c)} inside its collapsible Custom inline drawer to preserve side-by-side row symmetry",
                         )
 
 
@@ -4342,9 +4617,11 @@ def main(argv: Optional[List[str]] = None, default_rule_prefix: str = "MAAT") ->
     parser.add_argument("--consumer-url", default="", help="Optional consumer base URL for cross-app --e2e-spec steps (target='consumer')")
     parser.add_argument("--api-e2e-token", default=os.environ.get("MAAT_E2E_TOKEN", ""), help="Optional auth token header value for --e2e-spec")
     parser.add_argument("--e2e-spec", default=None, help="Path to declarative maat.e2e.json spec")
-    parser.add_argument("--spec-pipeline", action="store_true", help="Run MAAT-29 auto-generated spec sheet & composable middleware layout checks")
+    parser.add_argument("--spec-pipeline", action="store_true", help="Explicitly force MAAT-29 spec pipeline (already automatic whenever --ui is passed)")
     parser.add_argument("--emit-spec", default=None, help="Write auto-generated canonical spec sheet to path")
-    parser.add_argument("--chrome-url", default="", help="Optional live URL for MAAT-29e headless Chrome DOM geometry probe")
+    parser.add_argument("--live", default="", help="Unified live URL probe: checks 1440x900 geometry, SVG/topbar blowups, broken imgs, JS/HTTP errors, Akasha singleton conservation, and auto-escalates to 2-peer WebRTC when <video>+join is detected")
+    parser.add_argument("--chrome-url", default="", help="Alias for --live (unified live Chrome probe)")
+    parser.add_argument("--chrome-rtc-url", default="", help="Alias for --live forcing 2-peer isolated Chrome WebRTC verification")
     parser.add_argument("--ext", action="append", default=[], help="Optional custom middleware extension (module:func)")
     parser.add_argument("--service", action="append", default=[], help="Service file or directory for MAAT-30 cross-service side-effect, derivation-domain & timeout IR")
     parser.add_argument("--mesh-fuzz", default=None, help="Optional declarative JSON spec for MAAT-30e SplitMix64 side-effect & latency-jitter fuzzing")
@@ -4470,14 +4747,21 @@ def main(argv: Optional[List[str]] = None, default_rule_prefix: str = "MAAT") ->
                 1 for f in report["findings"] if f.get("rule") == "MAAT-20-E2E"
             )
 
-    if args.ui and (args.spec_pipeline or args.emit_spec or args.chrome_url or args.ext):
+    if args.ui:
         from maat_e2e.spec_pipeline import MaatSpecPipeline, load_extension_middleware  # noqa: E402
 
+        sp_ui = Path(args.ui)
+        sp_html_override = None
+        if sp_ui.suffix.lower() in (".py", ".rs") or args.html_var:
+            sp_html_override, _ = extract_html_from_ui(sp_ui, html_var=args.html_var)
+        live_url = args.live or args.chrome_url or ""
         pipeline = MaatSpecPipeline.from_files(
-            Path(args.ui),
+            sp_ui,
             server_path=Path(args.server) if args.server else None,
             surface=args.surface,
-            chrome_url=args.chrome_url or "",
+            chrome_url=live_url,
+            chrome_rtc_url=args.chrome_rtc_url or "",
+            html_override=sp_html_override,
         ).with_default_laws()
         for ext_spec in args.ext or []:
             pipeline = pipeline.use(load_extension_middleware(ext_spec))
