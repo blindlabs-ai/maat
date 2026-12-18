@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """
-Maat Static Validator (MAAT-01 .. MAAT-19).
+Maat Static Validator & API E2E Prober (MAAT-01 .. MAAT-20).
 
 Zero external dependencies (Python 3 stdlib + sibling build_maat.py only).
-Never executes target server/UI Python modules; uses ast.parse() and HTMLParser exclusively.
+Static mode never executes target server/UI Python modules; uses ast.parse() and HTMLParser exclusively.
+Optional --api-e2e mode executes real HTTP API end-to-end contract & counterfactual probes.
 """
 
 from __future__ import annotations
@@ -49,6 +50,7 @@ _VENDOR_JS_BASENAMES = frozenset({
     "maat.js", "maat.min.js", "maat-kit.js", "maat-kit.min.js",
     "maat-layout-lint.js", "maat-layout-lint.min.js",
     "maat-store.js", "maat-store.min.js",
+    "maat-akasha.js", "maat-akasha.min.js",
 })
 
 # Dynamically constructed needles so this file never carries raw forbidden sink literals.
@@ -102,7 +104,7 @@ _JS_DIALOG_CALLERS = frozenset({
     "confirm", "alert", "prompt", "showToast", "toast", "setText", "showBanner",
 })
 _JS_SELECTOR_CALLERS = frozenset({
-    "querySelector", "querySelectorAll", "closest", "bindGroup", "matches",
+    "querySelector", "querySelectorAll", "closest", "bindGroup", "matches", "qs", "qsa",
 })
 _MAIL_ADMIN_FLOW_FNS = frozenset({
     "registerMailboxFlow", "zkRegisterFlow", "sendCompose",
@@ -310,7 +312,7 @@ def extract_html_from_ui(ui_path: Path, html_var: Optional[str] = None) -> Tuple
             if val is not None:
                 env[stmt.target.id] = val
 
-    candidates = [html_var] if html_var else ["INDEX_HTML", "APP_HTML"]
+    candidates = [html_var] if html_var else ["INDEX_HTML", "INDEX_HTML_TEMPLATE", "APP_HTML"]
     for name in candidates:
         if name and isinstance(env.get(name), str):
             return env[name], None
@@ -728,6 +730,14 @@ def _check_maat_04(
         if _id_referenced(cid):
             continue
         if ctrl["is_submit"] and ctrl["parent_form_id"] and _id_referenced(ctrl["parent_form_id"]):
+            continue
+        if (
+            "data-tab" in ctrl["data_attrs"]
+            and "data-tab" in literal_strings
+            and cid.startswith("tab")
+            and len(cid) > 3
+            and cid[3:].lower() in literal_strings
+        ):
             continue
         covered_by_sel = False
         for sel in selector_strings:
@@ -1291,6 +1301,10 @@ def _check_maat_05(
                 continue
         if server_routes.matches(method, path):
             continue
+        if path.endswith("{param}") and not path.endswith("/{param}"):
+            base_path = path[:-len("{param}")]
+            if base_path and server_routes.matches(method, base_path):
+                continue
         _adding_finding(findings, "MAAT-05", f"{lbl}: JS route '{method} {path}' has no matching server route")
 
 
@@ -1484,8 +1498,8 @@ def _check_maat_10(
 
     js_scripts = [s for s in scripts if s["is_js"] and s["body"].strip()]
     if len(js_scripts) > 1:
-        has_script_search = bool(re.search(r"(?:script[^>]*|INLINE_SCRIPT|SCRIPT_RE)[^\n]{0,80}\.search\s*\(|re\.search\s*\([^\n]*<script", src, re.IGNORECASE))
-        has_script_findall = bool(re.search(r"(?:script[^>]*|INLINE_SCRIPT|SCRIPT_RE)[^\n]{0,80}\.findall\s*\(|re\.findall\s*\([^\n]*<script", src, re.IGNORECASE))
+        has_script_search = bool(re.search(r"(?:\bscript[^>]*|INLINE_SCRIPT|SCRIPT_RE)[^\n]{0,80}\.search\s*\(|re\.search\s*\([^\n]*<script", src, re.IGNORECASE))
+        has_script_findall = bool(re.search(r"(?:\bscript[^>]*|INLINE_SCRIPT|SCRIPT_RE)[^\n]{0,80}\.findall\s*\(|re\.findall\s*\([^\n]*<script", src, re.IGNORECASE))
         if has_script_search and not has_script_findall:
             _adding_finding(
                 findings,
@@ -3280,6 +3294,455 @@ def _check_maat_18(
             )
 
 
+def _check_maat_20(
+    html: str,
+    dom: _DomInspector,
+    tokenized_scripts: List[Tuple[Dict[str, Any], List[Tuple[str, str, bool]]]],
+    server_path: Optional[Path],
+    server_routes: Optional[_ServerRouteSet],
+    surface: str,
+    findings: List[Dict[str, str]],
+) -> None:
+    """MAAT-20 (PROVISIONING-REFLINK-DELIVERY-CONTRACT): Guard free-pass retrieval, email delivery, ref binding, and partner sync."""
+    has_free_pass_route = bool(
+        server_routes is not None and server_routes.matches("POST", "/api/v1/free-passes")
+    )
+    if surface != "ops" and not has_free_pass_route:
+        return
+
+    # MAAT-20a: Forbid raw hash-entry UX (e.g. "Email SHA-256" / "64-char hex") in operator forms.
+    raw_hash_input_re = re.compile(
+        r"<(?:label|input)\b[^>]{0,240}(?:email\s*sha-?256|64-char\s+hex|fpEmailHash)[^>]{0,240}",
+        re.IGNORECASE,
+    )
+    if raw_hash_input_re.search(html):
+        _adding_finding(
+            findings,
+            "MAAT-20",
+            "MAAT-20a: Operator form asks for a raw Email SHA-256 / 64-char hex instead of a real type='email' input",
+            suggested_fix="Use <input type='email'> and hash/HMAC server-side so operators can email passes directly.",
+        )
+
+    # MAAT-20b: When /api/v1/free-passes exists, require reveal + email routes in BOTH server and JS + email input in form.
+    if has_free_pass_route and server_routes is not None:
+        js_literals: Set[str] = set()
+        for _sc, toks in tokenized_scripts:
+            for tk, tv, _ in toks:
+                if tk == "str":
+                    js_literals.add(_unquote_js_string(tv))
+        for req_path, desc in (
+            ("/api/v1/free-passes/reveal", "pass code retrieval"),
+            ("/api/v1/free-passes/email", "direct pass email delivery"),
+        ):
+            if not server_routes.matches("POST", req_path):
+                _adding_finding(
+                    findings,
+                    "MAAT-20",
+                    f"MAAT-20b: Server exposes POST /api/v1/free-passes without POST {req_path} ({desc})",
+                    suggested_fix=f"Expose POST {req_path} so operators are never stuck with order IDs only.",
+                )
+            if not any(req_path in lit for lit in js_literals):
+                _adding_finding(
+                    findings,
+                    "MAAT-20",
+                    f"MAAT-20b: Frontend JS does not wire POST {req_path} ({desc})",
+                    suggested_fix=f"Wire a button/dialog calling {req_path} in the Issued Free Passes UI.",
+                )
+        fp_form_m = re.search(
+            r"<form\b[^>]*\bid=[\"']freePassForm[\"'][^>]*>([\s\S]*?)</form>",
+            html,
+            re.IGNORECASE,
+        )
+        if fp_form_m and not re.search(r"<input\b[^>]*\btype=[\"']email[\"']", fp_form_m.group(1), re.IGNORECASE):
+            _adding_finding(
+                findings,
+                "MAAT-20",
+                "MAAT-20b: #freePassForm has no <input type='email'> field for direct pass delivery",
+                suggested_fix="Add an optional type='email' field to #freePassForm to send the pass code + ref link.",
+            )
+
+    if server_path is None or not server_path.is_file():
+        return
+
+    py_files: List[Path] = [server_path]
+    sibling_lc = server_path.parent / "lifecycle.py"
+    if sibling_lc.is_file():
+        py_files.append(sibling_lc)
+
+    for pf in py_files:
+        src = pf.read_text("utf-8", errors="replace")
+        try:
+            tree = ast.parse(src, filename=str(pf))
+        except SyntaxError:
+            continue
+
+        # MAAT-20c: Every post_json(..., "/vpn/api/ops/partners", payload_dict) must provide top-level partner_id/slug/brand_name/wordmark.
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            fn = node.func
+            is_post_json = (isinstance(fn, ast.Attribute) and fn.attr == "post_json")
+            if not is_post_json or len(node.args) < 3:
+                continue
+            route_arg = node.args[1]
+            if not (isinstance(route_arg, ast.Constant) and route_arg.value == "/vpn/api/ops/partners"):
+                continue
+            payload_arg = node.args[2]
+            if isinstance(payload_arg, ast.Dict):
+                keys = {
+                    k.value
+                    for k in payload_arg.keys
+                    if isinstance(k, ast.Constant) and isinstance(k.value, str)
+                }
+                missing = [req for req in ("partner_id", "slug", "brand_name", "wordmark") if req not in keys]
+                if missing:
+                    _adding_finding(
+                        findings,
+                        "MAAT-20",
+                        f"MAAT-20c: {pf.name} POST /vpn/api/ops/partners payload missing top-level keys {missing} (nested partner_record only causes HTTP 400)",
+                        suggested_fix="Include top-level partner_id, slug, brand_name, and wordmark in the /vpn/api/ops/partners JSON body.",
+                    )
+
+        # MAAT-20d: Verify ref_handle forwarding on issue_free_pass/onboard_partner and code inclusion on email_partner_kit.
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.FunctionDef):
+                continue
+            fn_src = ast.get_source_segment(src, node) or ""
+            if node.name == "issue_free_pass" and "/vpn/api/ops/entitlement" in fn_src:
+                if "ref_handle" not in fn_src:
+                    _adding_finding(
+                        findings,
+                        "MAAT-20",
+                        f"MAAT-20d: {pf.name}:issue_free_pass does not forward ref_handle to /vpn/api/ops/entitlement",
+                        suggested_fix="Pass ref_handle to /vpn/api/ops/entitlement so the gifted pass owns its referral handle in /earn.",
+                    )
+                if "send_free_pass_email" not in fn_src and "/api/v1/emails" not in fn_src:
+                    _adding_finding(
+                        findings,
+                        "MAAT-20",
+                        f"MAAT-20d: {pf.name}:issue_free_pass does not support direct email delivery on issuance",
+                        suggested_fix="Dispatch pass code + ref link via BlindMail when an optional email is supplied.",
+                    )
+            elif node.name == "onboard_partner" and "issue_free_pass" in fn_src:
+                if "ref_handle" not in fn_src:
+                    _adding_finding(
+                        findings,
+                        "MAAT-20",
+                        f"MAAT-20d: {pf.name}:onboard_partner mints passes without binding ref_handle",
+                        suggested_fix="Include ref_handle in mint_payload inside onboard_partner.",
+                    )
+            elif node.name == "email_partner_kit" and "_dispatch_kit_email" in fn_src:
+                if re.search(r"_dispatch_kit_email\s*\([^)]*,\s*email\s*,\s*\(\s*\)", fn_src):
+                    _adding_finding(
+                        findings,
+                        "MAAT-20",
+                        f"MAAT-20d: {pf.name}:email_partner_kit passes empty minted_passes=() so recipients receive order IDs instead of bp1_ pass codes",
+                        suggested_fix="Resolve active bp1_ pass codes via /vpn/api/ops/entitlement reveal before calling _dispatch_kit_email.",
+                    )
+
+
+def run_ops_api_e2e(
+    server_path: Path,
+    live_url: Optional[str] = None,
+) -> Dict[str, Any]:
+    """MAAT-20 Live/Ephemeral HTTP API End-to-End Prober for Ops Provisioning, Ref-Link, Reveal, Email & Partner Sync."""
+    import base64
+    import hmac
+    import http.server
+    import importlib
+    import secrets
+    import threading
+    import urllib.error
+    import urllib.request
+
+    checks: List[Dict[str, Any]] = []
+
+    def _rec(name: str, ok: bool, detail: str) -> None:
+        checks.append({"check": name, "ok": ok, "detail": detail})
+
+    if live_url:
+        base = live_url.rstrip("/")
+        for ep, expect in (("/health", (200,)), ("/api/v1/free-passes/reveal", (401, 403)), ("/api/v1/free-passes/email", (401, 403)), ("/api/v1/onboard", (401, 403))):
+            req = urllib.request.Request(
+                base + ep,
+                data=(b"{}" if ep != "/health" else None),
+                headers=({"Content-Type": "application/json"} if ep != "/health" else {}),
+                method=("GET" if ep == "/health" else "POST"),
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=8) as r:
+                    st = r.status
+            except urllib.error.HTTPError as exc:
+                st = exc.code
+            except Exception as exc:
+                _rec(f"live:{ep}", False, f"connection error: {exc}")
+                continue
+            _rec(f"live:{ep}", st in expect, f"HTTP {st} (expected {expect})")
+        passed = sum(1 for c in checks if c["ok"])
+        return {
+            "ok": passed == len(checks) and len(checks) > 0,
+            "mode": "live",
+            "target": base,
+            "passed": passed,
+            "total": len(checks),
+            "checks": checks,
+        }
+
+    pkg_root = server_path.resolve().parent.parent
+    pkg_name = server_path.resolve().parent.name
+    if str(pkg_root) not in sys.path:
+        sys.path.insert(0, str(pkg_root))
+    try:
+        srv_mod = importlib.import_module(f"{pkg_name}.server")
+        col_mod = importlib.import_module(f"{pkg_name}.collectors")
+    except Exception as exc:
+        return {"ok": False, "mode": "ephemeral", "passed": 0, "total": 1, "checks": [{"check": "import_server", "ok": False, "detail": str(exc)}]}
+
+    vpn_secret = b"maat_e2e_signing_secret_32bytes!"
+    mail_key = "maat_e2e_mail_key_01"
+    ops_token = "maat_e2e_ops_token_01"
+    vpn_orders: Dict[str, Dict[str, Any]] = {}
+    vpn_partners: Dict[str, Dict[str, Any]] = {}
+    captured_mails: List[Dict[str, Any]] = []
+
+    def _mint_bp1(oid: str, plan: str) -> str:
+        mac = hmac.new(vpn_secret, f"{oid}:{plan}".encode("ascii"), hashlib.sha256).hexdigest()
+        return f"bp1_{mac}"
+
+    class _StrictUpstreamHandler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, fmt: str, *a: Any) -> None:
+            return
+
+        def _reply(self, code: int, obj: Dict[str, Any]) -> None:
+            raw = json.dumps(obj).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def do_GET(self) -> None:  # noqa: N802
+            if self.path.startswith("/vpn/api/ops/partners"):
+                self._reply(200, {"ok": True, "partners": list(vpn_partners.values()), "teams": [], "reps": []})
+                return
+            if self.path.startswith("/vpn/api/ops/commissions"):
+                self._reply(200, {"ok": True, "count": 0, "total_cents": 0, "legs": []})
+                return
+            self._reply(200, {"ok": True, "status": "ok"})
+
+        def do_POST(self) -> None:  # noqa: N802
+            ln = int(self.headers.get("Content-Length", "0") or "0")
+            raw = self.rfile.read(ln) if ln > 0 else b"{}"
+            body = json.loads(raw.decode("utf-8"))
+            if self.path == "/vpn/api/ops/entitlement":
+                act = str(body.get("action", "grant"))
+                oid = str(body.get("order_id", "")).strip()
+                if act == "grant":
+                    plan = str(body.get("plan", "monthly"))
+                    ref_h = str(body.get("ref_handle", "")).strip().lower()
+                    if not ref_h:
+                        ref_h = "u_" + hashlib.sha256(oid.encode("ascii")).hexdigest()[:12]
+                    vpn_orders[oid] = {
+                        "order_id": oid,
+                        "plan": plan,
+                        "status": "paid",
+                        "rail": "operator",
+                        "ops_vpn": bool(body.get("ops_vpn", False)),
+                        "expires_unix": int(body.get("expires_unix", 0)),
+                        "ref_code": ref_h,
+                    }
+                    bp = _mint_bp1(oid, plan)
+                    self._reply(200, {
+                        "ok": True, "action": "grant", "order_id": oid, "plan": plan,
+                        "blindpass": bp, "ref_code": ref_h,
+                        "referral_url": f"https://blindvpn.lol/?ref={ref_h}",
+                    })
+                    return
+                if act == "reveal":
+                    ord_rec = vpn_orders.get(oid)
+                    if not ord_rec:
+                        self._reply(404, {"ok": False, "error": "entitlement_not_found"})
+                        return
+                    if ord_rec["ops_vpn"]:
+                        self._reply(403, {"ok": False, "error": "ops_vpn_pass_cannot_be_revealed"})
+                        return
+                    if ord_rec["status"] != "paid":
+                        self._reply(409, {"ok": False, "error": "pass_not_active"})
+                        return
+                    req_ref = str(body.get("ref_handle", "")).strip().lower()
+                    if req_ref:
+                        ord_rec["ref_code"] = req_ref
+                    rc = ord_rec["ref_code"]
+                    bp = _mint_bp1(oid, ord_rec["plan"])
+                    self._reply(200, {
+                        "ok": True, "action": "reveal", "order_id": oid, "plan": ord_rec["plan"],
+                        "blindpass": bp, "ref_code": rc,
+                        "referral_url": f"https://blindvpn.lol/?ref={rc}",
+                    })
+                    return
+                if act == "revoke":
+                    if oid in vpn_orders:
+                        vpn_orders[oid]["status"] = "revoked"
+                    self._reply(200, {"ok": True, "action": "revoke", "order_id": oid, "revoked": True})
+                    return
+                self._reply(400, {"ok": False, "error": "unsupported_action"})
+                return
+            if self.path == "/vpn/api/ops/partners":
+                for req_k in ("partner_id", "slug", "brand_name", "wordmark"):
+                    if not str(body.get(req_k, "")).strip():
+                        self._reply(400, {"ok": False, "error": f"invalid_{req_k}"})
+                        return
+                vpn_partners[str(body["partner_id"])] = dict(body)
+                self._reply(200, {"ok": True, "entity": "partner", "partner_id": body["partner_id"]})
+                return
+            if self.path == "/api/v1/emails":
+                if self.headers.get("X-API-Key", "") != mail_key:
+                    self._reply(401, {"ok": False, "error": "unauthorized"})
+                    return
+                to_addr = str(body.get("to", ""))
+                if "@" not in to_addr or not str(body.get("text", "")).strip():
+                    self._reply(400, {"ok": False, "error": "invalid_to"})
+                    return
+                captured_mails.append(dict(body))
+                self._reply(200, {"ok": True, "id": f"msg_{len(captured_mails)}"})
+                return
+            self._reply(404, {"ok": False, "error": "not_found"})
+
+    upstream_srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _StrictUpstreamHandler)
+    up_port = upstream_srv.server_address[1]
+    up_thr = threading.Thread(target=upstream_srv.serve_forever, daemon=True)
+    up_thr.start()
+
+    ops_srv = None
+    with tempfile.TemporaryDirectory(prefix="maat_api_e2e_") as td:
+        try:
+            up_base = f"http://127.0.0.1:{up_port}"
+            specs = {
+                "blindvpn": col_mod.ServiceSpec("blindvpn", up_base, "/health", "BlindVPN"),
+                "blindmail": col_mod.ServiceSpec("blindmail", up_base, "/health", "BlindMail"),
+            }
+            local_key = secrets.token_hex(32)
+            cfg = srv_mod.OpsConfig(
+                host="127.0.0.1",
+                port=0,
+                data_dir=td,
+                local_key=local_key,
+                mail_api_key=mail_key,
+                upstream_token=ops_token,
+            )
+            ops_srv = srv_mod.build_server(cfg, specs=specs)
+            ops_port = ops_srv.server_address[1]
+            ops_thr = threading.Thread(target=ops_srv.serve_forever, daemon=True)
+            ops_thr.start()
+
+            def _ops_call(method: str, path: str, payload: Optional[Dict[str, Any]] = None) -> Tuple[int, Dict[str, Any]]:
+                raw_b = json.dumps(payload).encode("utf-8") if payload is not None else b""
+                hdrs = {"X-Ops-Local-Key": local_key}
+                if payload is not None:
+                    hdrs["Content-Type"] = "application/json"
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{ops_port}{path}",
+                    data=(raw_b if method != "GET" else None),
+                    headers=hdrs,
+                    method=method,
+                )
+                try:
+                    with urllib.request.urlopen(req, timeout=5) as r:
+                        return r.status, json.loads(r.read().decode("utf-8"))
+                except urllib.error.HTTPError as exc:
+                    return exc.code, json.loads(exc.read().decode("utf-8"))
+
+            # 1. Free pass issuance with email + ref_handle
+            st1, d1 = _ops_call("POST", "/api/v1/free-passes", {
+                "plan": "monthly", "days": 30, "campaign_tag": "maat_e2e",
+                "recipient_tag": "jon", "ref_handle": "jon", "email": "jon@example.com",
+            })
+            code1 = str(d1.get("one_time_code", ""))
+            oid1 = str(d1.get("order_id", ""))
+            mail1_txt = captured_mails[-1]["text"] if captured_mails else ""
+            _st_aud, aud = _ops_call("GET", "/api/v1/audit?limit=50")
+            aud_json = json.dumps(aud)
+            ok1 = (
+                st1 == 200 and bool(d1.get("ok")) and code1.startswith("bp1_")
+                and d1.get("ref_code") == "jon"
+                and d1.get("referral_url") == "https://blindvpn.lol/?ref=jon"
+                and d1.get("email_delivered") is True
+                and code1 in mail1_txt and "https://blindvpn.lol/?ref=jon" in mail1_txt
+                and "jon@example.com" not in aud_json and code1 not in aud_json
+            )
+            _rec("free_pass_issue_and_email", ok1, f"HTTP {st1}, code_ok={code1.startswith('bp1_')}, ref={d1.get('ref_code')}, delivered={d1.get('email_delivered')}")
+
+            # 2. Pull / reveal exact deterministic bp1_ code + ref link for existing order_id
+            st2, d2 = _ops_call("POST", "/api/v1/free-passes/reveal", {"order_id": oid1})
+            ok2 = (
+                st2 == 200 and d2.get("one_time_code") == code1
+                and d2.get("referral_url") == "https://blindvpn.lol/?ref=jon"
+                and code1 in str(d2.get("share_message", ""))
+            )
+            _rec("free_pass_reveal", ok2, f"HTTP {st2}, deterministic_match={d2.get('one_time_code') == code1}")
+
+            # 3. Email existing free pass directly
+            before_m = len(captured_mails)
+            st3, d3 = _ops_call("POST", "/api/v1/free-passes/email", {"order_id": oid1, "email": "jon.alt@example.com"})
+            mail3_txt = captured_mails[-1]["text"] if len(captured_mails) > before_m else ""
+            ok3 = st3 == 200 and d3.get("email_delivered") is True and code1 in mail3_txt and "https://blindvpn.lol/?ref=jon" in mail3_txt
+            _rec("free_pass_email_existing", ok3, f"HTTP {st3}, delivered={d3.get('email_delivered')}")
+
+            # 4. Counterfactual knockout: revoked pass MUST fail closed (409) on reveal and email
+            _st_rk, _d_rk = _ops_call("POST", "/api/v1/free-passes/lifecycle", {"action": "revoke", "order_id": oid1})
+            st4a, _d4a = _ops_call("POST", "/api/v1/free-passes/reveal", {"order_id": oid1})
+            st4b, _d4b = _ops_call("POST", "/api/v1/free-passes/email", {"order_id": oid1, "email": "jon@example.com"})
+            ok4 = st4a == 409 and st4b == 409
+            _rec("free_pass_revoke_knockout", ok4, f"reveal_after_revoke=HTTP {st4a}, email_after_revoke=HTTP {st4b}")
+
+            # 5. Partner onboard + PDF + initial email + re-email kit (must include real bp1_ pass code!)
+            before_m5 = len(captured_mails)
+            st5, d5 = _ops_call("POST", "/api/v1/onboard", {
+                "name": "Jon Creator", "referral_handle": "jon_kit",
+                "platforms": ["youtube"], "pass_count": 1, "pass_plan": "monthly",
+                "commission_bps": 3000, "email": "jon.kit@example.com",
+            })
+            codes5 = d5.get("one_time_codes") or []
+            code5 = str(codes5[0]) if codes5 else ""
+            pdf_raw = base64.b64decode(d5.get("pdf_b64", "")).decode("latin1", errors="replace") if d5.get("pdf_b64") else ""
+            mail5a = captured_mails[-1]["text"] if len(captured_mails) > before_m5 else ""
+            cid5 = str(d5.get("creator_id", ""))
+            before_m5b = len(captured_mails)
+            st5b, d5b = _ops_call("POST", "/api/v1/onboard/email", {"creator_id": cid5, "email": "jon.resend@example.com"})
+            mail5b = captured_mails[-1]["text"] if len(captured_mails) > before_m5b else ""
+            ok5 = (
+                st5 == 200 and code5.startswith("bp1_")
+                and pdf_raw.startswith("%PDF-1.4") and code5 in pdf_raw and "https://blindvpn.lol/?ref=jon_kit" in pdf_raw
+                and d5.get("email_delivered") is True and code5 in mail5a
+                and st5b == 200 and d5b.get("email_delivered") is True and code5 in mail5b
+            )
+            _rec("onboard_pdf_and_reemail_kit", ok5, f"onboard=HTTP {st5}, reemail=HTTP {st5b}, code_in_reemail={code5 in mail5b}")
+
+            # 6. Partner sync schema parity (/vpn/api/ops/partners strictly enforces top-level keys)
+            st6, d6 = _ops_call("POST", "/api/v1/partners", {
+                "kind": "partner", "partner_id": "p_0123456789abcdef", "slug": "maat-e2e-partner",
+                "wordmark": "Maat Partner", "accent_hex": "#10b981", "commission_bps": 3000,
+                "payout_rail": "base", "payout_address": "0x" + "ab" * 20,
+            })
+            ok6 = st6 == 200 and d6.get("upstream_status") == 200 and "p_0123456789abcdef" in vpn_partners
+            _rec("partner_sync_schema_parity", ok6, f"HTTP {st6}, upstream_status={d6.get('upstream_status')}")
+        finally:
+            if ops_srv is not None:
+                ops_srv.shutdown()
+                ops_srv.server_close()
+            upstream_srv.shutdown()
+            upstream_srv.server_close()
+
+    passed = sum(1 for c in checks if c["ok"])
+    return {
+        "ok": passed == len(checks) and len(checks) > 0,
+        "mode": "ephemeral",
+        "passed": passed,
+        "total": len(checks),
+        "checks": checks,
+    }
+
+
 def run_self_audit(root_dir: Optional[Path] = None) -> Dict[str, Any]:
     """MAAT-16 (SELF-IMMUNE-AUDIT): Audit Maat runtime, kit, linter, tokens, checker, and forge templates."""
     root = (root_dir or _HERE).resolve()
@@ -3293,6 +3756,8 @@ def run_self_audit(root_dir: Optional[Path] = None) -> Dict[str, Any]:
     ]
     if (root / "maat-store.js").is_file() or hasattr(build_maat, "MAX_STORE_JS_BYTES"):
         bundle_specs.append(("maat-store.js", "maat-store.min.js", getattr(build_maat, "MAX_STORE_JS_BYTES", 6144), True))
+    if (root / "maat-akasha.js").is_file() or hasattr(build_maat, "MAX_AKASHA_JS_BYTES"):
+        bundle_specs.append(("maat-akasha.js", "maat-akasha.min.js", getattr(build_maat, "MAX_AKASHA_JS_BYTES", 16384), True))
     for src_n, out_n, budget, inc in bundle_specs:
         res = build_maat.build_and_verify(
             src_path=root / src_n,
@@ -3341,7 +3806,7 @@ def run_self_audit(root_dir: Optional[Path] = None) -> Dict[str, Any]:
         "maat.js", "maat-kit.js", "maat-layout-lint.js", "maat-tokens.css",
         "build_maat.py", "maat_check.py",
     ]
-    for extra_asset in ("maat-store.js", "maat-storefront.css"):
+    for extra_asset in ("maat-store.js", "maat-storefront.css", "maat-akasha.js"):
         if (root / extra_asset).is_file():
             self_files.append(extra_asset)
     for extra_py in ("maat_forge.py", "maat_mirror.py", "maat_native_gen.py"):
@@ -3566,6 +4031,7 @@ def check_app(
     _check_maat_17(html, tokenized_scripts, surface, findings)
     _check_maat_18(css_chunks, findings)
     _check_maat_19(html, css_chunks, tokenized_scripts, surface, findings)
+    _check_maat_20(html, dom, tokenized_scripts, server_path, server_routes, surface, findings)
 
     by_rule: Dict[str, int] = {}
     for f in findings:
@@ -3585,19 +4051,21 @@ def check_app(
 
 
 def main(argv: Optional[List[str]] = None, default_rule_prefix: str = "MAAT") -> int:
-    parser = argparse.ArgumentParser(description="Maat static validator (MAAT-01..MAAT-19)")
+    parser = argparse.ArgumentParser(description="Maat static validator & API E2E prober (MAAT-01..MAAT-20)")
     parser.add_argument("--self", dest="self_audit", action="store_true", help="Run MAAT-16 self-immune audit on Maat itself")
     parser.add_argument("--ui", default=None, help="Path to UI .py or .html file")
     parser.add_argument("--server", default=None, help="Optional path to server .py file for route/header parity")
     parser.add_argument(
         "--surface",
         default="app",
-        choices=["app", "workspace", "studio", "openapi", "mail", "sign", "social", "finance", "developers", "live", "call", "vpn", "storefront"],
+        choices=["app", "workspace", "studio", "openapi", "mail", "sign", "social", "finance", "developers", "live", "call", "vpn", "storefront", "ops"],
         help="Target app surface (default: app)",
     )
-    parser.add_argument("--html-var", default=None, help="Python variable holding HTML (default: INDEX_HTML then APP_HTML)")
+    parser.add_argument("--html-var", default=None, help="Python variable holding HTML (default: INDEX_HTML then INDEX_HTML_TEMPLATE then APP_HTML)")
     parser.add_argument("--maat", dest="maat", default=None, help="Path to maat.min.js bundle")
     parser.add_argument("--sso-server", default=None, help="Optional mail server.py for cross-surface SSO route parity")
+    parser.add_argument("--api-e2e", action="store_true", help="Run MAAT-20 real HTTP API E2E contract & counterfactual checks")
+    parser.add_argument("--api-e2e-url", default=None, help="Optional live base URL for --api-e2e probe (default: ephemeral loopback)")
     parser.add_argument("--json", action="store_true", help="Emit JSON report")
     args = parser.parse_args(argv)
 
@@ -3632,13 +4100,40 @@ def main(argv: Optional[List[str]] = None, default_rule_prefix: str = "MAAT") ->
         rule_prefix=default_rule_prefix,
     )
 
+    api_e2e_report: Optional[Dict[str, Any]] = None
+    if args.api_e2e:
+        if not args.server and not args.api_e2e_url:
+            parser.error("--api-e2e requires --server or --api-e2e-url")
+        api_e2e_report = run_ops_api_e2e(
+            Path(args.server) if args.server else Path(args.ui),
+            live_url=args.api_e2e_url,
+        )
+        report["api_e2e"] = api_e2e_report
+        if not api_e2e_report["ok"]:
+            report["ok"] = False
+            for chk in api_e2e_report.get("checks", []):
+                if not chk.get("ok"):
+                    report["findings"].append({
+                        "rule": "MAAT-20-E2E",
+                        "detail": f"{chk['check']}: {chk['detail']}",
+                    })
+            report["findings_count"] = len(report["findings"])
+            report["by_rule"]["MAAT-20-E2E"] = sum(
+                1 for f in report["findings"] if f.get("rule") == "MAAT-20-E2E"
+            )
+
     if args.json:
         print(json.dumps(report, indent=2))
     else:
         if report["ok"]:
+            e2e_note = (
+                f", api_e2e={api_e2e_report['passed']}/{api_e2e_report['total']}"
+                if api_e2e_report is not None
+                else ""
+            )
             print(
                 f"OK [{report['surface']}]: 0 findings "
-                f"(scripts={report['scripts_count']}, controls={report['controls_count']})"
+                f"(scripts={report['scripts_count']}, controls={report['controls_count']}{e2e_note})"
             )
         else:
             print(

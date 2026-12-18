@@ -565,6 +565,69 @@ class TestMaatCheckCounterfactuals(unittest.TestCase):
                 if surface in ("social", "finance"):
                     self.assertTrue(rep["ok"], f"{surface} failed: {rep['findings']}")
 
+    def test_maat20_provisioning_reflink_email_and_partner_sync_counterfactuals(self) -> None:
+        clean_html = (
+            "<!doctype html><html><head><title>Ops</title></head><body>"
+            '<form id="freePassForm">'
+            '<label>Recipient Email<input id="fpEmail" type="email"></label>'
+            '<button id="fpSubmitBtn" type="submit">Send</button>'
+            "</form>"
+            "<script>\n"
+            'const el = (i) => document.getElementById(i);\n'
+            'el("freePassForm").addEventListener("submit", () => {\n'
+            '  fetch("/api/v1/free-passes", { method: "POST" });\n'
+            '  fetch("/api/v1/free-passes/reveal", { method: "POST" });\n'
+            '  fetch("/api/v1/free-passes/email", { method: "POST" });\n'
+            "});\n"
+            "</script></body></html>"
+        )
+        clean_srv = (
+            "class Handler:\n"
+            "  def do_POST(self):\n"
+            '    self.send_header("X-Content-Type-Options", "nosniff")\n'
+            '    self.send_header("X-Frame-Options", "DENY")\n'
+            '    self.send_header("Referrer-Policy", "no-referrer")\n'
+            '    self.send_header("Content-Security-Policy", "default-src self")\n'
+            '    if path == "/api/v1/free-passes": return\n'
+            '    if path == "/api/v1/free-passes/reveal": return\n'
+            '    if path == "/api/v1/free-passes/email": return\n'
+            "  def upsert_partner(self, rec):\n"
+            '    self.collector.post_json("blindvpn", "/vpn/api/ops/partners", {\n'
+            '      "partner_id": rec.id, "slug": rec.slug, "brand_name": rec.w, "wordmark": rec.w\n'
+            "    })\n"
+            "  def issue_free_pass(self, body):\n"
+            '    self.collector.post_json("blindvpn", "/vpn/api/ops/entitlement", {"ref_handle": body.get("ref_handle")})\n'
+            '    self.send_free_pass_email()\n'
+        )
+        with tempfile.TemporaryDirectory(prefix="maat20_cf_") as td:
+            root = Path(td)
+            ui_p = root / "ui.py"
+            srv_p = root / "server.py"
+            ui_p.write_text(f"INDEX_HTML = {clean_html!r}\n", encoding="utf-8")
+            srv_p.write_text(clean_srv, encoding="utf-8")
+            rep_ok = mc.check_app(ui_p, srv_p, surface="ops")
+            m20_ok = [f for f in rep_ok["findings"] if f["rule"] == "MAAT-20"]
+            self.assertEqual(m20_ok, [], f"clean ops fixture had MAAT-20 findings: {m20_ok}")
+
+            # Counterfactual 1: raw Email SHA-256 input & missing reveal/email routes & nested-only partner payload
+            bad_html = clean_html.replace('type="email"', 'id="fpEmailHash" type="text" placeholder="64-char hex"').replace("/api/v1/free-passes/reveal", "/api/v1/noop")
+            bad_srv = (
+                clean_srv
+                .replace('    if path == "/api/v1/free-passes/reveal": return\n', "")
+                .replace('"partner_id": rec.id, "slug": rec.slug, "brand_name": rec.w, "wordmark": rec.w', '"partner_record": rec.to_dict()')
+                .replace('"ref_handle": body.get("ref_handle")', '"order_id": "x"')
+            )
+            ui_p.write_text(f"INDEX_HTML = {bad_html!r}\n", encoding="utf-8")
+            srv_p.write_text(bad_srv, encoding="utf-8")
+            rep_bad = mc.check_app(ui_p, srv_p, surface="ops")
+            m20_bad = [f["detail"] for f in rep_bad["findings"] if f["rule"] == "MAAT-20"]
+            self.assertNotEqual(len(m20_bad), len(m20_ok))
+            joined = "\n".join(m20_bad)
+            self.assertIn("MAAT-20a", joined)
+            self.assertIn("MAAT-20b", joined)
+            self.assertIn("MAAT-20c", joined)
+            self.assertIn("MAAT-20d", joined)
+
 
 if __name__ == "__main__":
     unittest.main()
