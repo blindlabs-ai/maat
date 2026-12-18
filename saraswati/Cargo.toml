@@ -1,0 +1,16 @@
+[package]
+name = "maat-saraswati"
+version = "0.1.0"
+edition = "2021"
+description = "Zero-dependency Maat UI/HTML/CSS/SEO contract linter and multi-target SDK codegen (Rust/C11/JNI/JS/TS)"
+license = "Apache-2.0"
+
+[lib]
+name = "maat_saraswati"
+path = "src/lib.rs"
+
+[[bin]]
+name = "maat-saraswati"
+path = "src/bin/maat_saraswati.rs"
+
+[dependencies]
