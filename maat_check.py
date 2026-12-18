@@ -401,10 +401,13 @@ class _DomInspector(HTMLParser):
                         self.local_script_srcs.append(src_v)
             elif t == "link":
                 rel_v = attr_map.get("rel", "").strip().lower()
+                rel_tokens = set(rel_v.split())
                 href_v = attr_map.get("href", "").strip()
-                if "stylesheet" in rel_v.split() and href_v:
+                if "stylesheet" in rel_tokens and href_v:
                     self.stylesheet_links.append(href_v)
-                if href_v.lower().startswith(("http://", "https://", "//")):
+                _non_fetch_rels = {"canonical", "alternate", "author", "license", "me", "prev", "next", "search", "help"}
+                is_meta_only_rel = bool(rel_tokens) and rel_tokens.issubset(_non_fetch_rels)
+                if href_v.lower().startswith(("http://", "https://", "//")) and not is_meta_only_rel:
                     self.external_link_hrefs.append(href_v)
             elif t == "iframe":
                 src_v = attr_map.get("src", "").strip()
@@ -876,7 +879,7 @@ def _eval_js_url_expr(expr: List[Tuple[str, str, bool]], consts: Dict[str, str])
                     return consts[inner]
                 return "{param}"
             # Only handle non-nested ${...} cleanly; collapse nested template exprs safely.
-            expanded = re.sub(r"\$\{[^}]+\}", _repl_tmpl, body)
+            expanded = re.sub(r"\$\{([^}]+)\}", _repl_tmpl, body)
             if "/" in expanded:
                 has_slash_literal = True
             pieces.append(expanded)
@@ -2011,10 +2014,31 @@ def _load_local_css_chunks(html: str, ui_path: Path) -> Tuple[List[str], List[Pa
         href = hm.group(1).strip()
         if href.lower().startswith(("http://", "https://", "//", "data:")):
             continue
-        css_p = (base_dir / href.lstrip("/")).resolve() if not href.startswith("./") else (base_dir / href).resolve()
+        clean_href = href.split("?", 1)[0].split("#", 1)[0]
+        css_p = (base_dir / clean_href.lstrip("/")).resolve() if not clean_href.startswith("./") else (base_dir / clean_href).resolve()
         if not css_p.is_file():
-            css_p = (base_dir / href).resolve()
+            css_p = (base_dir / clean_href).resolve()
+        if not css_p.is_file():
+            rel_name = clean_href.lstrip("./").lstrip("/")
+            static_cand = (base_dir / "static" / rel_name).resolve()
+            if static_cand.is_file():
+                css_p = static_cand
+        if not css_p.is_file() and clean_href.startswith("/"):
+            trimmed = clean_href.lstrip("/")
+            if "/" in trimmed:
+                stripped = trimmed.split("/", 1)[1]
+                for trial in (
+                    (base_dir / stripped).resolve(),
+                    (base_dir.parent / stripped).resolve(),
+                ):
+                    if trial.is_file():
+                        css_p = trial
+                        break
         if css_p.is_file():
+            try:
+                css_p.relative_to(base_dir)
+            except ValueError:
+                continue
             css_files.append(css_p)
             css_chunks.append(css_p.read_text("utf-8", errors="replace"))
     return css_chunks, css_files
@@ -3930,7 +3954,10 @@ def _run_maat_e2e_rules(
     sso_server_path: Optional[Path],
     upstream_paths: Optional[Sequence[Path]],
     findings: List[Dict[str, str]],
+    consumer_paths: Optional[Sequence[Path]] = None,
+    adapter_paths: Optional[Sequence[Path]] = None,
 ) -> None:
+    from maat_e2e.contract_ir import check_maat_28  # noqa: E402
     from maat_e2e.race_money_a11y import check_maat_25, check_maat_26, check_maat_27  # noqa: E402
     from maat_e2e.taint_lifecycle import check_maat_22, check_maat_23  # noqa: E402
     from maat_e2e.wire_parity import check_maat_21  # noqa: E402
@@ -3968,6 +3995,16 @@ def _run_maat_e2e_rules(
     if code_files:
         findings.extend(check_maat_26(code_files))
     findings.extend(check_maat_27(html, js_files))
+    cons_files = _expand_upstream_paths(consumer_paths)
+    adap_files = _expand_upstream_paths(adapter_paths)
+    findings.extend(check_maat_28(
+        html,
+        str(ui_path),
+        ext_js_files or js_files,
+        srv_files + ups_files,
+        consumer_files=cons_files,
+        adapter_files=adap_files,
+    ))
 
 
 def check_app(
@@ -3979,8 +4016,10 @@ def check_app(
     sso_server_path: Optional[Path] = None,
     rule_prefix: str = "MAAT",
     upstream_paths: Optional[Sequence[Path]] = None,
+    consumer_paths: Optional[Sequence[Path]] = None,
+    adapter_paths: Optional[Sequence[Path]] = None,
 ) -> Dict[str, Any]:
-    """Run all active MAAT-01..MAAT-27 rules and return a structured report."""
+    """Run all active MAAT-01..MAAT-28 rules and return a structured report."""
     findings: List[Dict[str, str]] = []
 
     html, html_err = extract_html_from_ui(ui_path, html_var=html_var)
@@ -4018,10 +4057,26 @@ def check_app(
             return
         if clean_ref.startswith("./") or clean_ref.startswith("../"):
             cand = (parent_dir / clean_ref).resolve()
+            if not cand.is_file():
+                rel_name = clean_ref.lstrip("./")
+                static_cand = (parent_dir / "static" / rel_name).resolve()
+                if static_cand.is_file():
+                    cand = static_cand
         else:
             cand = (parent_dir / clean_ref.lstrip("/")).resolve()
             if not cand.is_file():
                 cand = (parent_dir / clean_ref).resolve()
+            if not cand.is_file() and clean_ref.startswith("/"):
+                trimmed = clean_ref.lstrip("/")
+                if "/" in trimmed:
+                    stripped = trimmed.split("/", 1)[1]
+                    for trial in (
+                        (parent_dir / stripped).resolve(),
+                        (parent_dir.parent / stripped).resolve(),
+                    ):
+                        if trial.is_file():
+                            cand = trial
+                            break
         if not cand.is_file():
             return
         try:
@@ -4136,6 +4191,8 @@ def check_app(
         sso_server_path,
         upstream_paths,
         findings,
+        consumer_paths=consumer_paths,
+        adapter_paths=adapter_paths,
     )
     if rule_prefix != "MAAT":
         for f in findings:
@@ -4245,9 +4302,12 @@ def main(argv: Optional[List[str]] = None, default_rule_prefix: str = "MAAT") ->
     parser.add_argument("--html-var", default=None, help="Python variable holding HTML (default: INDEX_HTML then INDEX_HTML_TEMPLATE then APP_HTML)")
     parser.add_argument("--maat", dest="maat", default=None, help="Path to maat.min.js bundle")
     parser.add_argument("--sso-server", default=None, help="Optional mail server.py for cross-surface SSO route parity")
-    parser.add_argument("--upstream", action="append", default=[], help="Optional upstream file or directory for MAAT-21/MAAT-26 parity")
+    parser.add_argument("--upstream", action="append", default=[], help="Optional upstream file or directory for MAAT-21/MAAT-26/MAAT-28 parity")
+    parser.add_argument("--consumer", action="append", default=[], help="Optional consumer UI/API file or directory for MAAT-28 producer->consumer closure")
+    parser.add_argument("--adapter", action="append", default=[], help="Optional drop-in adapter file or directory for MAAT-28d contract audit")
     parser.add_argument("--api-e2e", action="store_true", help="Run MAAT-20 real HTTP API E2E contract & counterfactual checks")
     parser.add_argument("--api-e2e-url", default=None, help="Optional live base URL for --api-e2e or --e2e-spec probe")
+    parser.add_argument("--consumer-url", default="", help="Optional consumer base URL for cross-app --e2e-spec steps (target='consumer')")
     parser.add_argument("--api-e2e-token", default=os.environ.get("MAAT_E2E_TOKEN", ""), help="Optional auth token header value for --e2e-spec")
     parser.add_argument("--e2e-spec", default=None, help="Path to declarative maat.e2e.json spec")
     parser.add_argument("--knockouts", action="store_true", help="Enable 5-way counterfactual knockouts for --e2e-spec")
@@ -4306,6 +4366,8 @@ def main(argv: Optional[List[str]] = None, default_rule_prefix: str = "MAAT") ->
         fix_report = apply_safe_fixes(fix_targets, dry_run=bool(args.fix_dry_run))
 
     upstream_paths = [Path(u) for u in (args.upstream or [])]
+    consumer_paths = [Path(c) for c in (args.consumer or [])]
+    adapter_paths = [Path(a) for a in (args.adapter or [])]
     if args.ui:
         report = check_app(
             ui_path=Path(args.ui),
@@ -4316,6 +4378,8 @@ def main(argv: Optional[List[str]] = None, default_rule_prefix: str = "MAAT") ->
             sso_server_path=Path(args.sso_server) if args.sso_server else None,
             rule_prefix=default_rule_prefix,
             upstream_paths=upstream_paths,
+            consumer_paths=consumer_paths,
+            adapter_paths=adapter_paths,
         )
         if changed_paths is not None:
             _filter_report_for_diff(
@@ -4396,6 +4460,7 @@ def main(argv: Optional[List[str]] = None, default_rule_prefix: str = "MAAT") ->
                     args.api_e2e_url,
                     auth_token=args.api_e2e_token,
                     run_knockouts=bool(args.knockouts),
+                    consumer_url=args.consumer_url,
                 )
                 report["e2e"] = e2e_rep
                 if not e2e_rep["ok"]:

@@ -1,0 +1,135 @@
+{
+  "version": 1,
+  "name": "dropin_six_tracks_e2e",
+  "auth_header": "Authorization",
+  "variables": {
+    "app_name": "maat_dropin_canary",
+    "cache_key": "maat:dropin:canary",
+    "cache_val": "ok_zero_dep",
+    "canary_secret": "canary_dropin_secret_987654"
+  },
+  "steps": [
+    {
+      "id": "host_status",
+      "method": "GET",
+      "path": "/api/v1/host/status",
+      "mutating": false,
+      "expect_status": [200],
+      "expect_json": {
+        "ok": true
+      }
+    },
+    {
+      "id": "provision_sandbox",
+      "method": "POST",
+      "path": "/api/v1/host/provision",
+      "mutating": true,
+      "idempotent_check": true,
+      "body": {
+        "app_name": "{{app_name}}",
+        "stack": "redis+kafka"
+      },
+      "expect_status": [200],
+      "expect_json": {
+        "ok": true
+      },
+      "expect_json_prefix": {
+        "api_key": "bl_live_"
+      },
+      "capture": {
+        "tenant_id": "tenant_id",
+        "tenant_key": "api_key"
+      }
+    },
+    {
+      "id": "upstash_cache_set",
+      "target": "consumer",
+      "method": "POST",
+      "path": "/api/v1/ephemeral/upstash",
+      "mutating": true,
+      "headers": {
+        "Authorization": "Bearer {{tenant_key}}"
+      },
+      "body": ["SET", "{{cache_key}}", "{{cache_val}}"],
+      "expect_status": [200],
+      "expect_json": {
+        "ok": true
+      }
+    },
+    {
+      "id": "upstash_cache_get",
+      "target": "consumer",
+      "method": "POST",
+      "path": "/api/v1/ephemeral/upstash",
+      "mutating": false,
+      "headers": {
+        "Authorization": "Bearer {{tenant_key}}"
+      },
+      "body": ["GET", "{{cache_key}}"],
+      "expect_status": [200],
+      "expect_json": {
+        "result": "{{cache_val}}"
+      }
+    },
+    {
+      "id": "oltp_update_honest_route_away",
+      "target": "consumer",
+      "method": "POST",
+      "path": "/api/v1/sql",
+      "mutating": false,
+      "headers": {
+        "Authorization": "Bearer {{tenant_key}}"
+      },
+      "body": {
+        "sql": "UPDATE users SET balance = 0 WHERE id = 1"
+      },
+      "expect_status": [422],
+      "expect_json": {
+        "ok": false,
+        "sqlstate": "0A000"
+      }
+    }
+  ],
+  "knockouts": {
+    "auth_missing": {
+      "expect_status": [401, 403]
+    },
+    "truncated_token": [
+      {
+        "token_var": "tenant_key",
+        "truncate_to": 64,
+        "probe_step": {
+          "target": "consumer",
+          "method": "POST",
+          "path": "/api/v1/ephemeral/upstash",
+          "headers": {
+            "Authorization": "Bearer {{tenant_key}}"
+          },
+          "body": ["GET", "{{cache_key}}"]
+        },
+        "expect_status": [400, 401, 403]
+      }
+    ],
+    "canary_taint": {
+      "canaries": [
+        "{{tenant_key}}",
+        "{{canary_secret}}"
+      ],
+      "scan_endpoints": [
+        "/api/v1/host/status"
+      ]
+    }
+  },
+  "cleanup": [
+    {
+      "target": "consumer",
+      "method": "POST",
+      "path": "/api/v1/ephemeral/upstash",
+      "headers": {
+        "Authorization": "Bearer {{tenant_key}}"
+      },
+      "body": ["DEL", "{{cache_key}}"],
+      "expect_status": [200, 404]
+    }
+  ]
+}

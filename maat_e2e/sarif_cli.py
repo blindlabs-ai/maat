@@ -48,7 +48,8 @@ _RULE_DESCRIPTIONS: Dict[str, str] = {
     "MAAT-25": "Double-submit locking, fetch error surfacing, and idempotency.",
     "MAAT-26": "Integer-only money arithmetic and zero-decimal currency safety.",
     "MAAT-27": "Deterministic WCAG 2.2 AA labels, dialogs, and button types.",
-    "MAAT-E2E": "Declarative HTTP E2E contract and 5-way counterfactual knockouts.",
+    "MAAT-28": "Typed token-length capacity, producer-consumer closure, DOM single-writer, and drop-in adapter contracts.",
+    "MAAT-E2E": "Declarative HTTP E2E contract, DOM shadow probes, and 6-way counterfactual knockouts.",
 }
 
 _PUNCT_MAP: Tuple[Tuple[str, str], ...] = (

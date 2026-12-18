@@ -460,11 +460,11 @@ class TestMaatSarifCli(unittest.TestCase):
                 srv.shutdown()
                 srv.server_close()
 
-            # 5. Verify MAAT-16 self-audit discovers all 7 maat_e2e/*.py files
+            # 5. Verify MAAT-16 self-audit discovers all 8 maat_e2e/*.py files
             self_rep = maat_check.run_self_audit(_ROOT)
             self.assertTrue(self_rep["ok"], self_rep["findings"])
             e2e_checked = [f for f in self_rep["checked_files"] if f.startswith("maat_e2e/")]
-            self.assertEqual(len(e2e_checked), 7, e2e_checked)
+            self.assertEqual(len(e2e_checked), 8, e2e_checked)
 
 
 if __name__ == "__main__":

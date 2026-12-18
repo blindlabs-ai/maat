@@ -112,7 +112,7 @@ PYTHONDONTWRITEBYTECODE=1 python3 maat_mirror.py \
 | `kit.*` | Fourteen Safe-DOM primitives & intrinsics (`icon`, `shell`, `kpiStrip`, `stepRail`, `keyCard`, `codeBlock`, `statusPill`, `tryItPanel`, `bindTactileList`, `pillSelect`, `paramField`, `railCard`, `stepTracker`, `mountSafe`) |
 | `lintLayout(root?, opts?)` | Live DOM/SVG geometry auditor (`LINT-FLEX-SHRINK-CLIP`, `LINT-SIBLING-OVERLAP`, `LINT-SVG-TEXT-OVERLAP`, `LINT-TEXT-CLIPPED`, `LINT-VIEWPORT-BLEED-X`) |
 
-### Static Validator & E2E Rules (`MAAT-01..MAAT-27`)
+### Static Validator & E2E Rules (`MAAT-01..MAAT-28`)
 
 | Rule | Check |
 | :--- | :--- |
@@ -133,18 +133,20 @@ PYTHONDONTWRITEBYTECODE=1 python3 maat_mirror.py \
 | `MAAT-25` | Double-submit & race safety (`MAAT-25a..c`): in-flight button/form locks, non-empty mutating fetch `.catch(...)`, and billing `Idempotency-Key` checks |
 | `MAAT-26` | Integer-only money & zero-decimal currency safety (`MAAT-26a..c`): no float math on `*_cents`/`*_bps`, webhook `currency` checks, and `JPY`/`KRW`/`VND`/`CLP` `x100` guard |
 | `MAAT-27` | Deterministic WCAG 2.2 AA (`MAAT-27a..d`): labeled form controls, escape/closeable labeled `<dialog>`, keyboard-accessible interactive elements, and explicit `<button type="...">` inside `<form>` |
+| `MAAT-28` | Typed Token-Contract IR & Drop-In Closure (`MAAT-28a..d`): `<input maxlength>` vs. inferred token length (`bp1_`, `bl_live_`, etc.), producer-to-consumer token & `#hash` closure (`--consumer`), single-writer DOM ownership, and drop-in adapter contracts (`--adapter`) |
 
 ### Full-Stack E2E, SARIF 2.1.0, Diff & Codemod CLI
 
 ```bash
-# Audit any Vanilla/React/FastAPI/Express/Axum/Go app + emit GitHub SARIF 2.1.0 + deterministic SHA-256 receipt
+# Audit any Vanilla/React/FastAPI/Express/Axum/Go app + cross-app consumer & drop-in adapters + SARIF 2.1.0
 PYTHONDONTWRITEBYTECODE=1 python3 maat_check.py \
   --ui app/index.html --server app/server.py --upstream services/payments.rs \
-  --sarif --receipt /tmp/maat-receipt.json
+  --consumer web/index.html --adapter adapters/ --sarif --receipt /tmp/maat-receipt.json
 
-# Run declarative HTTP E2E spec with all 5 counterfactual knockouts (auth, barrier race, post-revoke, canary taint, chaos)
+# Run declarative cross-app E2E spec with DOM shadow probes + 6-way counterfactual knockouts (including truncated_token)
 PYTHONDONTWRITEBYTECODE=1 python3 maat_check.py \
-  --e2e-spec maat.e2e.blindops.json --api-e2e-url http://127.0.0.1:8787 --knockouts --receipt /tmp/e2e-receipt.json
+  --e2e-spec maat.e2e.dropin.json --api-e2e-url http://127.0.0.1:8787 \
+  --consumer-url http://127.0.0.1:8099 --knockouts --receipt /tmp/e2e-receipt.json
 
 # Incremental pre-commit diff check + safe HTML/Python codemod (--fix adds missing type="button" inside <form>)
 PYTHONDONTWRITEBYTECODE=1 python3 maat_check.py --ui app/index.html --diff HEAD --fix

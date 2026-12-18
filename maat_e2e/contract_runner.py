@@ -16,10 +16,11 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from . import make_finding
+from .contract_ir import run_dom_input_probe, run_truncated_token_ko, validate_dom_step, validate_truncated_ko
 
 _ALLOWED_METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"})
 _MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
-_KO_KEYS = frozenset({"auth_missing", "concurrent_replay", "post_terminate", "canary_taint", "upstream_chaos"})
+_KO_KEYS = frozenset({"auth_missing", "concurrent_replay", "post_terminate", "canary_taint", "upstream_chaos", "truncated_token"})
 _IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _STEP_ID_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 _DOT_PATH_RE = re.compile(r"^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*$")
@@ -124,6 +125,8 @@ def _scan_tpl_vars(value: Any, label: str, out: Set[str]) -> None:
 def _val_step(raw: Any, label: str, *, req_id: bool, def_status: Sequence[int]) -> Dict[str, Any]:
     if not isinstance(raw, dict):
         raise ValueError(f"{label} must be an object")
+    if raw.get("kind") == "dom_input_check":
+        return validate_dom_step(raw, label)
     sid = raw.get("id", "")
     if (req_id or sid) and (not isinstance(sid, str) or not _STEP_ID_RE.match(sid)):
         raise ValueError(f"{label}.id must match [A-Za-z0-9_.-]+")
@@ -141,6 +144,8 @@ def _val_step(raw: Any, label: str, *, req_id: bool, def_status: Sequence[int]) 
     }
     if sid:
         out["id"] = sid
+    if raw.get("target") in ("producer", "consumer"):
+        out["target"] = str(raw["target"])
     if "body" in raw:
         out["body"] = raw["body"]
     if "expect_json" in raw:
@@ -264,6 +269,8 @@ def _val_knockouts(raw_ko: Any, step_ids: Set[str], auth_hdr: str, avail: Set[st
             if "expect_status" in it:
                 ent["expect_status"] = _norm_statuses(it["expect_status"], [500, 502, 503], f"{lbl}.expect_status")
             out["upstream_chaos"].append(ent)
+    if "truncated_token" in raw_ko:
+        out["truncated_token"] = validate_truncated_ko(raw_ko["truncated_token"], _val_step, _norm_statuses)
 
     used: Set[str] = set()
     _scan_tpl_vars(out, "knockouts", used)
@@ -507,7 +514,7 @@ def _run_auth_missing(spec: Dict[str, Any], cfg: Any, base_url: str, scope: Dict
     ah = spec["auth_header"]
     checks, fails = [], []
     for st in spec["steps"]:
-        if not st["mutating"]:
+        if not st["mutating"] or st.get("target") == "consumer":
             continue
         for mode, tok in (("no_auth", None), ("forged_auth", _FORGED_TOKEN)):
             res, rerr = _call_step(base_url, st, scope, ah, tok, timeout, secrets)
@@ -703,8 +710,9 @@ def run_e2e_contract(
     run_knockouts: bool = True,
     chaos_hook: Optional[Callable[[int], None]] = None,
     timeout: float = 8.0,
+    consumer_url: str = "",
 ) -> Dict[str, Any]:
-    """Execute declarative E2E steps and 5-way knockouts over live HTTP(S)."""
+    """Execute declarative E2E steps, DOM shadow probes, and 6-way knockouts over live HTTP(S)."""
     if not isinstance(spec, dict) or not spec.get("steps"):
         raise ValueError("spec must be a validated E2E contract dict")
     if timeout <= 0:
@@ -715,6 +723,8 @@ def run_e2e_contract(
     if pu.scheme not in ("http", "https") or not pu.netloc:
         raise ValueError("base_url must use http:// or https:// with a valid host")
     clean_base = base_url.strip().rstrip("/")
+    clean_cons = consumer_url.strip().rstrip("/") if consumer_url else ""
+    spec_dir = Path(str(spec.get("_spec_file") or ".")).resolve().parent
 
     t0 = time.monotonic()
     spec_name = str(spec["name"])
@@ -735,7 +745,16 @@ def run_e2e_contract(
 
     try:
         for st in spec["steps"]:
-            res, rerr = _call_step(clean_base, st, scope, ah, tok, timeout, secrets)
+            if st.get("kind") == "dom_input_check":
+                tok_val = _render_val(st["token"], scope)
+                passed, detail = run_dom_input_probe(st, str(tok_val), spec_dir)
+                step_verdicts.append({"id": st["id"], "method": "DOM", "path": st["path"], "passed": passed, "status": 200 if passed else 422, "detail": detail})
+                if not passed:
+                    findings.append(make_finding("MAAT-E2E", f"step:{st['id']}", f"DOM {st['path']}: {detail}", "Ensure consumer HTML maxlength and JS classifier accept minted tokens.", spec_file, "1"))
+                continue
+            step_base = clean_cons if st.get("target") == "consumer" and clean_cons else clean_base
+            step_tok = None if st.get("target") == "consumer" and clean_cons else tok
+            res, rerr = _call_step(step_base, st, scope, ah if step_tok else "", step_tok, timeout, secrets)
             if res is None:
                 detail = f"step '{st['id']}' render failed: {rerr}"
                 step_verdicts.append({"id": st["id"], "method": st["method"], "path": st["path"], "passed": False, "status": 0, "detail": detail})
@@ -766,6 +785,7 @@ def run_e2e_contract(
                 "post_terminate": "Enforce fail-closed 403/404/409 checks after revoke/delete/refund.",
                 "canary_taint": "Hash or redact PII/secrets before persisting audit logs or API responses.",
                 "upstream_chaos": "Propagate upstream 4xx/5xx failures rather than returning ok=true.",
+                "truncated_token": "Reject truncated tokens fail-closed with 400/401/403/422 and never return ok=true.",
             }
             ko_runs: List[Dict[str, Any]] = []
             if ko_cfg.get("auth_missing"):
@@ -778,6 +798,8 @@ def run_e2e_contract(
                 ko_runs.append(_run_canary_taint(spec, ko_cfg["canary_taint"], clean_base, auth_token, scope, timeout, secrets))
             if "upstream_chaos" in ko_cfg:
                 ko_runs.append(_run_upstream_chaos(spec, ko_cfg["upstream_chaos"], clean_base, auth_token, scope, chaos_hook, timeout, secrets))
+            if "truncated_token" in ko_cfg:
+                ko_runs.append(run_truncated_token_ko(ko_cfg["truncated_token"], scope, clean_base, clean_cons, _call_step, ah, tok, timeout, secrets))
             for kv in ko_runs:
                 knockout_verdicts.append(kv)
                 if not kv["passed"]:

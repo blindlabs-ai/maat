@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import glob
+import re
 import sys
 import tempfile
 import time
@@ -93,24 +94,12 @@ class TestMaat21WireParity(unittest.TestCase):
         sp_text = (VPN_SRC / "payments" / "store_partners.rs").read_text("utf-8")
         vr_text = (VPN_SRC / "whitelabel" / "verify.rs").read_text("utf-8")
 
-        old_call = (
-            '            up_status, _up = self.collector.post_json("blindvpn", "/vpn/api/ops/partners", {\n'
-            '                "entity": "partner",\n'
-            '                "partner_id": rec.partner_id,\n'
-            '                "slug": rec.slug,\n'
-            '                "brand_name": rec.wordmark,\n'
-            '                "wordmark": rec.wordmark,\n'
-            '                "accent_hex": rec.accent_hex,\n'
-            '                "default_ref": rec.slug,\n'
-            '                "partner_bps": rec.commission_bps,\n'
-            '                "commission_bps": rec.commission_bps,\n'
-            '                "payout_rail": rec.payout_rail,\n'
-            '                "payout_address": rec.payout_address,\n'
-            '                "active": True,\n'
-            '                "public_manifest": manifest,\n'
-            '                "partner_record": rec_dict,\n'
-            '            })'
+        m_old = re.search(
+            r'            up_status, _up = self\.collector\.post_json\("blindvpn", "/vpn/api/ops/partners", \{[\s\S]*?\n            \}\)',
+            srv_text,
         )
+        self.assertIsNotNone(m_old)
+        old_call = m_old.group(0)
         new_call = (
             '            up_status, _up = self.collector.post_json("blindvpn", "/vpn/api/ops/partners", {\n'
             '                "entity": "partner",\n'
@@ -118,7 +107,6 @@ class TestMaat21WireParity(unittest.TestCase):
             '                "partner_record": {"partner_id": rec.partner_id, "brand_name": rec.wordmark},\n'
             '            })'
         )
-        self.assertIn(old_call, srv_text)
 
         old_rail_fn = (
             'pub fn is_valid_payout_rail(rail: &str) -> bool {\n'

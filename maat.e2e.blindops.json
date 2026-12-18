@@ -72,6 +72,36 @@
         "order_id": "{{oid}}",
         "email_delivered": true
       }
+    },
+    {
+      "id": "consumer_dom_input_check",
+      "kind": "dom_input_check",
+      "html_file": "../blindvpn/web_vpn/index.html",
+      "input_id": "inpAccountNumber",
+      "token": "{{code}}",
+      "assert_truncated_rejected": true,
+      "js_classifier": {
+        "file": "../blindvpn/web_vpn/account_share_ui.js",
+        "fn": "classifySmartInput",
+        "expect_kind": "blindpass"
+      }
+    },
+    {
+      "id": "consumer_redeem_pass",
+      "target": "consumer",
+      "method": "POST",
+      "path": "/vpn/api/account/lookup",
+      "mutating": false,
+      "body": {
+        "blindpass": "{{code}}"
+      },
+      "expect_status": [200],
+      "expect_json": {
+        "ok": true,
+        "active": true,
+        "auth_kind": "blindpass",
+        "ref_code": "{{ref_handle}}"
+      }
     }
   ],
   "knockouts": {
@@ -138,7 +168,22 @@
         }
       },
       "forbid_ok_true": true
-    }
+    },
+    "truncated_token": [
+      {
+        "token_var": "code",
+        "truncate_to": 64,
+        "probe_step": {
+          "target": "consumer",
+          "method": "POST",
+          "path": "/vpn/api/account/lookup",
+          "body": {
+            "blindpass": "{{code}}"
+          }
+        },
+        "expect_status": [400, 401, 403]
+      }
+    ]
   },
   "cleanup": [
     {
