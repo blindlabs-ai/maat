@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Maat Static Validator & API E2E Prober (MAAT-01 .. MAAT-20).
+Maat Static Validator & API E2E Prober (MAAT-01 .. MAAT-27).
 
 Zero external dependencies (Python 3 stdlib + sibling build_maat.py only).
 Static mode never executes target server/UI Python modules; uses ast.parse() and HTMLParser exclusively.
@@ -3813,6 +3813,12 @@ def run_self_audit(root_dir: Optional[Path] = None) -> Dict[str, Any]:
         if (root / extra_py).is_file():
             self_files.append(extra_py)
 
+    e2e_dir = root / "maat_e2e"
+    if e2e_dir.is_dir():
+        for ep in sorted(e2e_dir.glob("*.py")):
+            if ep.is_file():
+                self_files.append(f"maat_e2e/{ep.name}")
+
     checked_files: List[str] = []
     for rel in self_files:
         fp = root / rel
@@ -3821,6 +3827,13 @@ def run_self_audit(root_dir: Optional[Path] = None) -> Dict[str, Any]:
             continue
         checked_files.append(rel)
         raw = fp.read_bytes()
+        if rel.startswith("maat_e2e/") and len(raw) >= 40960:
+            _adding_finding(
+                findings,
+                "MAAT-16",
+                f"{rel}: {len(raw)} bytes exceeds 40960-byte (40 KiB) module ceiling",
+                suggested_fix=f"Split or trim {rel} strictly below 40960 bytes.",
+            )
         non_ascii = sum(1 for b in raw if b > 0x7F)
         if non_ascii > 0:
             _adding_finding(findings, "MAAT-16", f"{rel}: contains {non_ascii} non-ASCII byte(s)", suggested_fix=f"Convert {rel} to 100% 7-bit ASCII.")
@@ -3883,6 +3896,80 @@ def run_self_audit(root_dir: Optional[Path] = None) -> Dict[str, Any]:
     }
 
 
+def _expand_upstream_paths(raw_paths: Optional[Sequence[Path]]) -> List[Path]:
+    exts = {".py", ".js", ".ts", ".mjs", ".cjs", ".jsx", ".tsx", ".rs", ".go"}
+    skip_dirs = {"__pycache__", ".git", "node_modules", "target", "tests"}
+    out: List[Path] = []
+    seen: Set[Path] = set()
+    for raw_p in raw_paths or ():
+        p = Path(raw_p)
+        if p.is_file():
+            rp = p.resolve()
+            if rp not in seen:
+                seen.add(rp)
+                out.append(rp)
+        elif p.is_dir():
+            for cand in sorted(p.rglob("*")):
+                if any(part in skip_dirs for part in cand.parts):
+                    continue
+                if cand.is_file() and cand.suffix.lower() in exts:
+                    rc = cand.resolve()
+                    if rc not in seen:
+                        seen.add(rc)
+                        out.append(rc)
+    return out
+
+
+def _run_maat_e2e_rules(
+    html: str,
+    ui_path: Path,
+    surface: str,
+    js_files: Sequence[Tuple[str, str]],
+    local_js_paths: Sequence[Path],
+    server_path: Optional[Path],
+    sso_server_path: Optional[Path],
+    upstream_paths: Optional[Sequence[Path]],
+    findings: List[Dict[str, str]],
+) -> None:
+    from maat_e2e.race_money_a11y import check_maat_25, check_maat_26, check_maat_27  # noqa: E402
+    from maat_e2e.taint_lifecycle import check_maat_22, check_maat_23  # noqa: E402
+    from maat_e2e.wire_parity import check_maat_21  # noqa: E402
+
+    srv_files: List[Path] = []
+    if server_path is not None and server_path.is_file():
+        srv_files.append(server_path)
+        sibling_lc = server_path.parent / "lifecycle.py"
+        if sibling_lc.is_file() and sibling_lc not in srv_files:
+            srv_files.append(sibling_lc)
+    ups_files = _expand_upstream_paths(upstream_paths)
+    if sso_server_path is not None and sso_server_path.is_file():
+        sso_res = sso_server_path.resolve()
+        if sso_res not in srv_files and sso_res not in ups_files:
+            ups_files.append(sso_res)
+    ext_js_files: List[Tuple[str, str]] = [
+        (str(p), p.read_text("utf-8", errors="replace"))
+        for p in local_js_paths
+        if p.is_file()
+    ]
+    code_files = list(srv_files) + [p for p in local_js_paths if p.is_file()] + [
+        p for p in ups_files if p not in srv_files
+    ]
+    f21 = check_maat_21(js_files, srv_files, ups_files)
+    if surface != "mail" and sso_server_path is None:
+        sso_paths = {p for _m, p in _CANONICAL_SSO_ROUTES}
+        f21 = [
+            item for item in f21
+            if not (item.get("subrule") == "MAAT-21d" and any(sp in item.get("detail", "") for sp in sso_paths))
+        ]
+    findings.extend(f21)
+    findings.extend(check_maat_22(html, js_files, srv_files))
+    findings.extend(check_maat_23(js_files, srv_files))
+    findings.extend(check_maat_25(html, ext_js_files, srv_files))
+    if code_files:
+        findings.extend(check_maat_26(code_files))
+    findings.extend(check_maat_27(html, js_files))
+
+
 def check_app(
     ui_path: Path,
     server_path: Optional[Path] = None,
@@ -3891,8 +3978,9 @@ def check_app(
     maat_path: Optional[Path] = None,
     sso_server_path: Optional[Path] = None,
     rule_prefix: str = "MAAT",
+    upstream_paths: Optional[Sequence[Path]] = None,
 ) -> Dict[str, Any]:
-    """Run all active MAAT-01..MAAT-15 rules and return a structured report."""
+    """Run all active MAAT-01..MAAT-27 rules and return a structured report."""
     findings: List[Dict[str, str]] = []
 
     html, html_err = extract_html_from_ui(ui_path, html_var=html_var)
@@ -3961,6 +4049,7 @@ def check_app(
             "line": 1,
             "is_js": True,
             "label": js_p.name,
+            "path": str(js_p),
         })
         next_idx += 1
         for imp_m in es_import_re.finditer(js_body):
@@ -4033,6 +4122,26 @@ def check_app(
     _check_maat_19(html, css_chunks, tokenized_scripts, surface, findings)
     _check_maat_20(html, dom, tokenized_scripts, server_path, server_routes, surface, findings)
 
+    js_files_for_e2e: List[Tuple[str, str]] = [
+        (sc.get("path") or sc.get("label") or f"{ui_path.name}#script[{sc['index']}]", sc["body"])
+        for sc, _ in tokenized_scripts
+    ]
+    _run_maat_e2e_rules(
+        html,
+        ui_path,
+        surface,
+        js_files_for_e2e,
+        local_js_paths,
+        server_path,
+        sso_server_path,
+        upstream_paths,
+        findings,
+    )
+    if rule_prefix != "MAAT":
+        for f in findings:
+            if f.get("rule", "").startswith("MAAT-"):
+                f["rule"] = rule_prefix + f["rule"][4:]
+
     by_rule: Dict[str, int] = {}
     for f in findings:
         by_rule[f["rule"]] = by_rule.get(f["rule"], 0) + 1
@@ -4044,14 +4153,86 @@ def check_app(
         "server": str(server_path) if server_path is not None else None,
         "scripts_count": len(scripts),
         "controls_count": len(dom.controls),
+        "local_files": [str(p.resolve()) for p in local_js_paths + css_files],
         "findings_count": len(findings),
         "by_rule": by_rule,
         "findings": findings,
     }
 
 
+def _git_repo_root(start_path: Path) -> Path:
+    import subprocess
+
+    base = start_path if start_path.is_dir() else start_path.parent
+    proc = subprocess.run(
+        ["git", "-C", str(base), "rev-parse", "--show-toplevel"],
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=False,
+    )
+    if proc.returncode == 0 and proc.stdout.strip():
+        return Path(proc.stdout.strip()).resolve()
+    return base.resolve()
+
+
+def _filter_report_for_diff(
+    report: Dict[str, Any],
+    changed_paths: Sequence[Path],
+    ui_path: Optional[Path],
+    server_path: Optional[Path],
+    upstream_paths: Sequence[Path],
+) -> None:
+    changed_set = {p.resolve() for p in changed_paths}
+    watched: Set[Path] = set()
+    if ui_path is not None:
+        watched.add(ui_path.resolve())
+    if server_path is not None:
+        watched.add(server_path.resolve())
+    for raw_lp in report.get("local_files", []):
+        watched.add(Path(raw_lp).resolve())
+    for up in _expand_upstream_paths(upstream_paths):
+        watched.add(up.resolve())
+    ui_changed = ui_path is not None and ui_path.resolve() in changed_set
+    if not (watched & changed_set):
+        report["findings"] = []
+        report["diff_skipped"] = True
+    else:
+        kept: List[Dict[str, str]] = []
+        for f in report.get("findings", []):
+            raw_f = str(f.get("file", "") or "").strip()
+            if not raw_f:
+                if ui_changed:
+                    kept.append(f)
+                continue
+            cand = Path(raw_f)
+            if cand.is_absolute():
+                in_diff = cand.resolve() in changed_set
+            else:
+                in_diff = any(p.name == cand.name or str(p).endswith("/" + raw_f) for p in changed_set)
+            if in_diff:
+                kept.append(f)
+        report["findings"] = kept
+        report["diff_skipped"] = False
+    report["diff_changed_files"] = [str(p) for p in changed_paths]
+    by_rule: Dict[str, int] = {}
+    for f in report["findings"]:
+        by_rule[f["rule"]] = by_rule.get(f["rule"], 0) + 1
+    report["by_rule"] = by_rule
+    report["findings_count"] = len(report["findings"])
+    report["ok"] = report["findings_count"] == 0
+
+
 def main(argv: Optional[List[str]] = None, default_rule_prefix: str = "MAAT") -> int:
-    parser = argparse.ArgumentParser(description="Maat static validator & API E2E prober (MAAT-01..MAAT-20)")
+    from maat_e2e.contract_runner import load_e2e_spec, run_e2e_contract  # noqa: E402
+    from maat_e2e.sarif_cli import (  # noqa: E402
+        apply_safe_fixes,
+        build_receipt,
+        findings_to_sarif,
+        list_git_changed_files,
+    )
+
+    parser = argparse.ArgumentParser(description="Maat static validator & API E2E prober (MAAT-01..MAAT-27)")
     parser.add_argument("--self", dest="self_audit", action="store_true", help="Run MAAT-16 self-immune audit on Maat itself")
     parser.add_argument("--ui", default=None, help="Path to UI .py or .html file")
     parser.add_argument("--server", default=None, help="Optional path to server .py file for route/header parity")
@@ -4064,14 +4245,31 @@ def main(argv: Optional[List[str]] = None, default_rule_prefix: str = "MAAT") ->
     parser.add_argument("--html-var", default=None, help="Python variable holding HTML (default: INDEX_HTML then INDEX_HTML_TEMPLATE then APP_HTML)")
     parser.add_argument("--maat", dest="maat", default=None, help="Path to maat.min.js bundle")
     parser.add_argument("--sso-server", default=None, help="Optional mail server.py for cross-surface SSO route parity")
+    parser.add_argument("--upstream", action="append", default=[], help="Optional upstream file or directory for MAAT-21/MAAT-26 parity")
     parser.add_argument("--api-e2e", action="store_true", help="Run MAAT-20 real HTTP API E2E contract & counterfactual checks")
-    parser.add_argument("--api-e2e-url", default=None, help="Optional live base URL for --api-e2e probe (default: ephemeral loopback)")
+    parser.add_argument("--api-e2e-url", default=None, help="Optional live base URL for --api-e2e or --e2e-spec probe")
+    parser.add_argument("--api-e2e-token", default=os.environ.get("MAAT_E2E_TOKEN", ""), help="Optional auth token header value for --e2e-spec")
+    parser.add_argument("--e2e-spec", default=None, help="Path to declarative maat.e2e.json spec")
+    parser.add_argument("--knockouts", action="store_true", help="Enable 5-way counterfactual knockouts for --e2e-spec")
+    parser.add_argument("--sarif", action="store_true", help="Emit SARIF 2.1.0 JSON report on stdout")
+    parser.add_argument("--receipt", default=None, help="Write deterministic SHA-256 receipt JSON to path")
+    parser.add_argument("--diff", default=None, help="Scope static checks or --fix to git-changed files vs <ref>")
+    parser.add_argument("--fix", action="store_true", help="Apply deterministic safe codemods before validating")
+    parser.add_argument("--fix-dry-run", action="store_true", help="Preview --fix codemods without writing files")
     parser.add_argument("--json", action="store_true", help="Emit JSON report")
     args = parser.parse_args(argv)
 
     if args.self_audit:
         report = run_self_audit()
-        if args.json:
+        if args.receipt:
+            rcpt = build_receipt(report)
+            rp = Path(args.receipt)
+            rp.parent.mkdir(parents=True, exist_ok=True)
+            rp.write_text(json.dumps(rcpt, indent=2) + "\n", encoding="utf-8")
+            report["receipt_sha256"] = rcpt["receipt_sha256"]
+        if args.sarif:
+            print(json.dumps(findings_to_sarif(report), indent=2))
+        elif args.json:
             print(json.dumps(report, indent=2))
         else:
             if report["ok"]:
@@ -4087,18 +4285,63 @@ def main(argv: Optional[List[str]] = None, default_rule_prefix: str = "MAAT") ->
                         print(f"    Fix: {item['suggested_fix']}", file=sys.stderr)
         return 0 if report["ok"] else 1
 
-    if not args.ui:
-        parser.error("--ui is required unless --self is specified")
+    if not args.ui and not args.e2e_spec and not args.diff and not args.fix and not args.fix_dry_run:
+        parser.error("--ui is required unless --self, --e2e-spec, --diff, or --fix is specified")
 
-    report = check_app(
-        ui_path=Path(args.ui),
-        server_path=Path(args.server) if args.server else None,
-        surface=args.surface,
-        html_var=args.html_var,
-        maat_path=Path(args.maat) if args.maat else None,
-        sso_server_path=Path(args.sso_server) if args.sso_server else None,
-        rule_prefix=default_rule_prefix,
-    )
+    changed_paths: Optional[List[Path]] = None
+    if args.diff is not None:
+        anchor = Path(args.ui).resolve() if args.ui else Path.cwd()
+        changed_paths = list_git_changed_files(_git_repo_root(anchor), base_ref=args.diff)
+
+    fix_report: Optional[Dict[str, Any]] = None
+    if args.fix or args.fix_dry_run:
+        fix_targets: List[Path] = []
+        if changed_paths is not None:
+            fix_targets.extend(changed_paths)
+        else:
+            if args.ui:
+                fix_targets.append(Path(args.ui))
+            if args.server:
+                fix_targets.append(Path(args.server))
+        fix_report = apply_safe_fixes(fix_targets, dry_run=bool(args.fix_dry_run))
+
+    upstream_paths = [Path(u) for u in (args.upstream or [])]
+    if args.ui:
+        report = check_app(
+            ui_path=Path(args.ui),
+            server_path=Path(args.server) if args.server else None,
+            surface=args.surface,
+            html_var=args.html_var,
+            maat_path=Path(args.maat) if args.maat else None,
+            sso_server_path=Path(args.sso_server) if args.sso_server else None,
+            rule_prefix=default_rule_prefix,
+            upstream_paths=upstream_paths,
+        )
+        if changed_paths is not None:
+            _filter_report_for_diff(
+                report,
+                changed_paths,
+                Path(args.ui),
+                Path(args.server) if args.server else None,
+                upstream_paths,
+            )
+    else:
+        report = {
+            "ok": True,
+            "surface": args.surface,
+            "ui": None,
+            "server": args.server,
+            "scripts_count": 0,
+            "controls_count": 0,
+            "findings_count": 0,
+            "by_rule": {},
+            "findings": [],
+        }
+        if changed_paths is not None:
+            report["diff_changed_files"] = [str(p) for p in changed_paths]
+
+    if fix_report is not None:
+        report["fix"] = fix_report
 
     api_e2e_report: Optional[Dict[str, Any]] = None
     if args.api_e2e:
@@ -4122,7 +4365,57 @@ def main(argv: Optional[List[str]] = None, default_rule_prefix: str = "MAAT") ->
                 1 for f in report["findings"] if f.get("rule") == "MAAT-20-E2E"
             )
 
-    if args.json:
+    if args.e2e_spec:
+        try:
+            spec_obj = load_e2e_spec(Path(args.e2e_spec))
+        except Exception as exc:
+            report["ok"] = False
+            report["e2e_spec"] = {"ok": False, "spec": args.e2e_spec, "error": str(exc)}
+            report["findings"].append({
+                "rule": "MAAT-E2E",
+                "subrule": "spec_validation",
+                "detail": f"Invalid E2E spec {args.e2e_spec}: {exc}",
+                "suggested_fix": "Fix declarative maat.e2e.json schema and template references.",
+                "file": args.e2e_spec,
+                "line": "1",
+            })
+            report["findings_count"] = len(report["findings"])
+            report["by_rule"]["MAAT-E2E"] = report["by_rule"].get("MAAT-E2E", 0) + 1
+        else:
+            report["e2e_spec"] = {
+                "ok": True,
+                "spec": args.e2e_spec,
+                "name": spec_obj["name"],
+                "version": spec_obj["version"],
+                "steps": len(spec_obj["steps"]),
+                "knockouts": sorted((spec_obj.get("knockouts") or {}).keys()),
+            }
+            if args.api_e2e_url:
+                e2e_rep = run_e2e_contract(
+                    spec_obj,
+                    args.api_e2e_url,
+                    auth_token=args.api_e2e_token,
+                    run_knockouts=bool(args.knockouts),
+                )
+                report["e2e"] = e2e_rep
+                if not e2e_rep["ok"]:
+                    report["ok"] = False
+                    report["findings"].extend(e2e_rep.get("findings") or [])
+                    report["findings_count"] = len(report["findings"])
+                    report["by_rule"]["MAAT-E2E"] = sum(
+                        1 for f in report["findings"] if f.get("rule") == "MAAT-E2E"
+                    )
+
+    if args.receipt:
+        rcpt = build_receipt(report)
+        rp = Path(args.receipt)
+        rp.parent.mkdir(parents=True, exist_ok=True)
+        rp.write_text(json.dumps(rcpt, indent=2) + "\n", encoding="utf-8")
+        report["receipt_sha256"] = rcpt["receipt_sha256"]
+
+    if args.sarif:
+        print(json.dumps(findings_to_sarif(report), indent=2))
+    elif args.json:
         print(json.dumps(report, indent=2))
     else:
         if report["ok"]:
@@ -4131,9 +4424,14 @@ def main(argv: Optional[List[str]] = None, default_rule_prefix: str = "MAAT") ->
                 if api_e2e_report is not None
                 else ""
             )
+            fix_note = (
+                f", fixed={fix_report['changes_count']}"
+                if fix_report is not None
+                else ""
+            )
             print(
                 f"OK [{report['surface']}]: 0 findings "
-                f"(scripts={report['scripts_count']}, controls={report['controls_count']}{e2e_note})"
+                f"(scripts={report['scripts_count']}, controls={report['controls_count']}{e2e_note}{fix_note})"
             )
         else:
             print(
@@ -4142,7 +4440,8 @@ def main(argv: Optional[List[str]] = None, default_rule_prefix: str = "MAAT") ->
                 file=sys.stderr,
             )
             for item in report["findings"]:
-                print(f"  [{item['rule']}] {item['detail']}", file=sys.stderr)
+                loc = f" ({item['file']}:{item['line']})" if item.get("file") else ""
+                print(f"  [{item['rule']}]{loc} {item['detail']}", file=sys.stderr)
                 if item.get("suggested_fix"):
                     print(f"    Fix: {item['suggested_fix']}", file=sys.stderr)
     return 0 if report["ok"] else 1

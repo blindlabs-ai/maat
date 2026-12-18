@@ -50,8 +50,12 @@ def _make_clean_ui_py(
         + "function wireApp() {\n"
         + "  const f = document.getElementById('mainForm');\n"
         + "  const b = document.getElementById('pingBtn');\n"
+        + "  const sb = document.getElementById('submitBtn');\n"
         + "  if (b) b.addEventListener('click', () => fetch(API_PING));\n"
-        + "  if (f) f.addEventListener('submit', () => fetch('/api/v1/items', { method: 'POST' }));\n"
+        + "  if (f) f.addEventListener('submit', () => {\n"
+        + "    if (sb) sb.disabled = true;\n"
+        + "    return fetch('/api/v1/items', { method: 'POST' }).finally(() => { if (sb) sb.disabled = false; });\n"
+        + "  });\n"
         + "}\n"
         + js_extra
         + "\n"

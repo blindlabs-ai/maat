@@ -1,0 +1,154 @@
+{
+  "version": 1,
+  "name": "ops_free_pass_lifecycle_e2e",
+  "auth_header": "X-Ops-Local-Key",
+  "variables": {
+    "canary_email": "canary_maat@example.invalid",
+    "alt_email": "canary_maat_alt@example.invalid",
+    "ref_handle": "maat_canary_ref"
+  },
+  "steps": [
+    {
+      "id": "mint_pass",
+      "method": "POST",
+      "path": "/api/v1/free-passes",
+      "mutating": true,
+      "idempotent_check": false,
+      "body": {
+        "plan": "monthly",
+        "days": 30,
+        "campaign_tag": "maat_e2e",
+        "recipient_tag": "maat_canary",
+        "ref_handle": "{{ref_handle}}",
+        "email": "{{canary_email}}"
+      },
+      "expect_status": [200],
+      "expect_json": {
+        "ok": true,
+        "ref_code": "maat_canary_ref",
+        "email_delivered": true
+      },
+      "expect_json_prefix": {
+        "one_time_code": "bp1_"
+      },
+      "capture": {
+        "oid": "order_id",
+        "code": "one_time_code"
+      }
+    },
+    {
+      "id": "reveal_pass",
+      "method": "POST",
+      "path": "/api/v1/free-passes/reveal",
+      "mutating": true,
+      "idempotent_check": true,
+      "body": {
+        "order_id": "{{oid}}"
+      },
+      "expect_status": [200],
+      "expect_json": {
+        "ok": true,
+        "order_id": "{{oid}}",
+        "one_time_code": "{{code}}",
+        "ref_code": "{{ref_handle}}"
+      },
+      "expect_json_prefix": {
+        "one_time_code": "bp1_"
+      }
+    },
+    {
+      "id": "email_pass",
+      "method": "POST",
+      "path": "/api/v1/free-passes/email",
+      "mutating": true,
+      "idempotent_check": false,
+      "body": {
+        "order_id": "{{oid}}",
+        "email": "{{alt_email}}"
+      },
+      "expect_status": [200],
+      "expect_json": {
+        "ok": true,
+        "order_id": "{{oid}}",
+        "email_delivered": true
+      }
+    }
+  ],
+  "knockouts": {
+    "auth_missing": true,
+    "concurrent_replay": [
+      {
+        "step_id": "reveal_pass",
+        "threads": 2,
+        "expect_identical_field": "one_time_code"
+      }
+    ],
+    "post_terminate": [
+      {
+        "terminate_step": {
+          "method": "POST",
+          "path": "/api/v1/free-passes/lifecycle",
+          "body": {
+            "action": "revoke",
+            "order_id": "{{oid}}",
+            "reason_tag": "maat_e2e_revoke"
+          }
+        },
+        "probe_steps": [
+          {
+            "method": "POST",
+            "path": "/api/v1/free-passes/reveal",
+            "body": {
+              "order_id": "{{oid}}"
+            },
+            "expect_status": [403, 404, 409]
+          },
+          {
+            "method": "POST",
+            "path": "/api/v1/free-passes/email",
+            "body": {
+              "order_id": "{{oid}}",
+              "email": "{{canary_email}}"
+            },
+            "expect_status": [403, 404, 409]
+          }
+        ]
+      }
+    ],
+    "canary_taint": {
+      "canaries": [
+        "{{canary_email}}",
+        "{{alt_email}}",
+        "{{code}}"
+      ],
+      "scan_endpoints": [
+        "/api/v1/audit?limit=50",
+        "/api/v1/free-passes"
+      ]
+    },
+    "upstream_chaos": {
+      "fault_status": 500,
+      "probe_step": {
+        "method": "POST",
+        "path": "/api/v1/free-passes",
+        "body": {
+          "plan": "monthly",
+          "days": 30,
+          "ref_handle": "maat_chaos"
+        }
+      },
+      "forbid_ok_true": true
+    }
+  },
+  "cleanup": [
+    {
+      "method": "POST",
+      "path": "/api/v1/free-passes/lifecycle",
+      "body": {
+        "action": "delete",
+        "order_id": "{{oid}}",
+        "reason_tag": "maat_e2e_cleanup"
+      }
+    }
+  ]
+}

@@ -112,7 +112,7 @@ PYTHONDONTWRITEBYTECODE=1 python3 maat_mirror.py \
 | `kit.*` | Fourteen Safe-DOM primitives & intrinsics (`icon`, `shell`, `kpiStrip`, `stepRail`, `keyCard`, `codeBlock`, `statusPill`, `tryItPanel`, `bindTactileList`, `pillSelect`, `paramField`, `railCard`, `stepTracker`, `mountSafe`) |
 | `lintLayout(root?, opts?)` | Live DOM/SVG geometry auditor (`LINT-FLEX-SHRINK-CLIP`, `LINT-SIBLING-OVERLAP`, `LINT-SVG-TEXT-OVERLAP`, `LINT-TEXT-CLIPPED`, `LINT-VIEWPORT-BLEED-X`) |
 
-### Static Validator Rules (`MAAT-01..MAAT-19`)
+### Static Validator & E2E Rules (`MAAT-01..MAAT-27`)
 
 | Rule | Check |
 | :--- | :--- |
@@ -122,10 +122,33 @@ PYTHONDONTWRITEBYTECODE=1 python3 maat_mirror.py \
 | `MAAT-13` | No third-party vendor trademark color-combo or SVG path clones |
 | `MAAT-14` | Strict CSP portability (no `<iframe src=...>`, no non-`data:` `<img src=...>`, no external CDN/font URLs or CSS `@import`, and no executable inline `<script>` on `--surface storefront`) |
 | `MAAT-15` | Tactile mobile & SVG safety (pill/offset SVG midpoint text, mobile row `flex-shrink: 0`, swipe container containment) |
-| `MAAT-16` | Self-immune audit (`python3 maat_check.py --self`) verifying core Maat sources, bundle budgets, and all 5 forged archetypes |
+| `MAAT-16` | Self-immune audit (`python3 maat_check.py --self`) verifying core Maat sources, `maat_e2e/*.py` (`< 40 KiB`), bundle budgets, and all 5 forged archetypes |
 | `MAAT-17` | Native/loopback bridge hygiene (zero `?cap=` query leaks, `#cap=` Frame-1 scrub, authenticated mutators, Prominent Disclosure on `--surface vpn`) |
 | `MAAT-18` | Objective legibility & motion safety (`APCA` `|L^c| >= 60` body / `>= 45` display + `prefers-reduced-motion: reduce` guard for `@keyframes`) |
 | `MAAT-19` | Storefront integrity (`--surface storefront`, `MAAT-19a..g`): 1 `.st-act` per `[data-st]`, `#st-offer` single price/refund source, `.st-membrane` retail jargon boundary, zero cold-load/background motion, `[data-st="3"]` `.st-ba`/`.st-bars` + `.st-limit`, `[data-claim]` ceiling vs `#st-measured`, and largest price == actual charge |
+| `MAAT-20` | Provisioning, ref-link binding, direct email delivery, and partner sync payload parity (`MAAT-20a..d` + `--api-e2e`) |
+| `MAAT-21` | Cross-language polyglot wire-shape parity (`MAAT-21a..d`): nested vs top-level body keys, phantom response reads, enum domain drift, and FastAPI/Flask/Express/Hono/Axum/Actix/Go route matching (`--upstream`) |
+| `MAAT-22` | Resource lifecycle completeness & safety (`MAAT-22a..c`): no opaque credential dead-ends, armed destructive actions, and unpaid webhook settlement guard |
+| `MAAT-23` | Zero-trust auth, taint & error propagation (`MAAT-23a..c`): mutating route auth guards, raw secret/PII sink taint, and silent upstream HTTP status swallow guard |
+| `MAAT-25` | Double-submit & race safety (`MAAT-25a..c`): in-flight button/form locks, non-empty mutating fetch `.catch(...)`, and billing `Idempotency-Key` checks |
+| `MAAT-26` | Integer-only money & zero-decimal currency safety (`MAAT-26a..c`): no float math on `*_cents`/`*_bps`, webhook `currency` checks, and `JPY`/`KRW`/`VND`/`CLP` `x100` guard |
+| `MAAT-27` | Deterministic WCAG 2.2 AA (`MAAT-27a..d`): labeled form controls, escape/closeable labeled `<dialog>`, keyboard-accessible interactive elements, and explicit `<button type="...">` inside `<form>` |
+
+### Full-Stack E2E, SARIF 2.1.0, Diff & Codemod CLI
+
+```bash
+# Audit any Vanilla/React/FastAPI/Express/Axum/Go app + emit GitHub SARIF 2.1.0 + deterministic SHA-256 receipt
+PYTHONDONTWRITEBYTECODE=1 python3 maat_check.py \
+  --ui app/index.html --server app/server.py --upstream services/payments.rs \
+  --sarif --receipt /tmp/maat-receipt.json
+
+# Run declarative HTTP E2E spec with all 5 counterfactual knockouts (auth, barrier race, post-revoke, canary taint, chaos)
+PYTHONDONTWRITEBYTECODE=1 python3 maat_check.py \
+  --e2e-spec maat.e2e.blindops.json --api-e2e-url http://127.0.0.1:8787 --knockouts --receipt /tmp/e2e-receipt.json
+
+# Incremental pre-commit diff check + safe HTML/Python codemod (--fix adds missing type="button" inside <form>)
+PYTHONDONTWRITEBYTECODE=1 python3 maat_check.py --ui app/index.html --diff HEAD --fix
+```
 
 ---
 
@@ -139,7 +162,9 @@ maat-layout-lint.js / maat-layout-lint.min.js # Runtime DOM/SVG layout & overlap
 maat-tokens.css                               # Obsidian design token & component utility stylesheet (4,092 B)
 maat-storefront.css                           # Standalone Daylight + Obsidian-Membrane storefront stylesheet (<= 4,096 B)
 build_maat.py                                 # Zero-dependency deterministic ES2020 minifier & bundle verifier
-maat_check.py                                 # Static security, route-parity, layout, bridge, APCA & storefront validator (MAAT-01..19)
+maat_check.py                                 # Static security, route-parity, layout, bridge, APCA & E2E validator (MAAT-01..27)
+maat_e2e/                                     # Zero-dep stdlib MAAT-21..27 analyzers, declarative E2E knockout runner & SARIF 2.1.0 CLI
+maat.e2e.blindops.json                        # Reference declarative E2E & 5-way knockout contract for ops provisioning
 maat_mirror.py                                # Strictly non-blocking perceptual harmony, 2D spectrum & Five-Stage Mirror
 maat_forge.py                                 # Zero-dependency 5-archetype strict-CSP single-bundle app & storefront synthesizer
 maat_native_gen.py                            # Maat-IR dual compiler (Web Safe-DOM + Native GLSL/WGSL SDF + C11 ABI + Android TalkBack)
