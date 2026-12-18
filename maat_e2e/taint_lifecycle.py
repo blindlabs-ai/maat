@@ -11,7 +11,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 from . import make_finding
 
 _ARTIFACT_KEYS = frozenset({
-    "one_time_code", "invite_token", "api_key", "blindpass", "share_code", "pass_code",
+    "one_time_code", "invite_token", "api_key", "pass_token", "share_code", "pass_code",
 })
 _CREATE_SUFFIXES = ("/create", "/issue", "/mint", "/generate", "/new")
 _RECOVERY_PATH_TOKENS = (
@@ -47,7 +47,7 @@ _PUBLIC_AUTH_SEGMENTS = (
 )
 _TAINTED_VARS = frozenset({
     "email", "password", "passwd", "secret", "private_key",
-    "one_time_code", "blindpass", "api_key", "token",
+    "one_time_code", "pass_token", "api_key", "token",
 })
 _SAFE_DERIVED_SUFFIXES = (
     "_hash", "_hmac", "_len", "_count", "_digest", "_sha256",
@@ -59,7 +59,7 @@ _LOGGING_METHODS = frozenset({
     "debug", "info", "warning", "warn", "error", "exception", "critical", "fatal", "log",
 })
 _URL_QUERY_TAINT_RE = re.compile(
-    r"""[?&](token|email|pass|password|passwd|secret|api_key|private_key|one_time_code|blindpass)=""",
+    r"""[?&](token|email|pass|password|passwd|secret|api_key|private_key|one_time_code|pass_token|pass_key)=""",
     re.IGNORECASE,
 )
 

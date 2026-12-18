@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
-"""Maat-28 Typed Token-Contract IR, DOM Ownership, Drop-In Adapter & Shadow Probes.
+"""Maat-28 Typed Token-Contract IR, DOM Ownership, Adapter & Action Closure.
 
-Ben L. Titzer (Virgil / Wizard) design:
-  1) Closed immutable IR inferred once from HTML/JS/Python/Rust + E2E specs.
-  2) Four O(N) algebraic closure laws (MAAT-28a/b/c/d), zero product hardcoding.
+Ben L. Titzer (Virgil / Wizard) closed-world design:
+  1) Zero product hardcoding: every token, DOM owner, delegate, adapter marker,
+     and interactive action enters ContractIR naturally from HTML/JS/Python/Rust
+     source, in-page ontology (data-maat-* / <script type="application/maat+json">),
+     or optional client contract specs (maat.contract.json / --contract).
+  2) Five O(N) algebraic closure laws (MAAT-28a/b/c/d/e).
   3) Live Wizard-style shadow probes (HTML maxlength + real JS classifier +
-     truncated-token counterfactual knockout) invoked by contract_runner.py.
+     DOM action/copy probes + truncated-token counterfactual knockout).
+
 Pure Python 3 stdlib, 100% 7-bit ASCII.
 """
 
@@ -21,10 +25,19 @@ from pathlib import Path
 from typing import Any, Dict, FrozenSet, List, Optional, Sequence, Set, Tuple
 
 from . import make_finding
+from .action_probes import check_maat_28e_actions, run_dom_action_probe, validate_dom_action_step
+from .ontology_spec import (
+    MaatContractSpec,
+    discover_contract_spec,
+    extract_page_contract_spec,
+    load_contract_spec,
+    merge_contract_specs,
+)
 
 _HEX_REGEX_RE = re.compile(
-    r"""(?:\^|\\b)([A-Za-z][A-Za-z0-9_-]{1,15}_)\[0-9a-fA-F\]\{(\d+)(?:,(\d+))?\}""",
+    r"""(?:\^|\\b)([A-Za-z][A-Za-z0-9_-]{1,15}_)\[(?:0-9a-f(?:A-F)?|0-9A-F|a-f0-9|A-F0-9)\]\{(\d+)(?:,(\d+))?\}""",
 )
+_ELLIPSIS_PFX_RE = re.compile(r"""\b([A-Za-z][A-Za-z0-9_-]{1,15}_)\.\.\.""")
 _STRUCT_CODE_RE = re.compile(
     r"""\^([A-Z]{2,8}-)(?:\[[0-9A-Za-z-]+\]\{(\d+)\}-?){2,4}\$""",
 )
@@ -32,43 +45,39 @@ _RS_PREFIX_LEN_RE = re.compile(
     r"""strip_prefix\(\s*"([A-Za-z][A-Za-z0-9_-]{1,15}_)"\s*\)[\s\S]{0,180}?\.len\(\)\s*(?:!=|<|==)\s*(\d+)""",
 )
 _PY_MINT_HEX_RE = re.compile(
-    r"""["']([A-Za-z][A-Za-z0-9_-]{1,15}_)["']\s*\+\s*secrets\.token_hex\((\d+)\)""",
+    r"""([A-Za-z_][A-Za-z0-9_]{0,30}\s*=\s*)?["']([A-Za-z][A-Za-z0-9_-]{1,15}_)["']\s*\+\s*secrets\.token_hex\((\d+)\)""",
+)
+_PY_FSTR_HEX_RE = re.compile(
+    r"""([A-Za-z_][A-Za-z0-9_]{0,30}\s*=\s*)?f["']([A-Za-z][A-Za-z0-9_-]{1,15}_)\{secrets\.token_hex\((\d+)\)\}["']""",
 )
 _URL_RE = re.compile(r"""https?://[A-Za-z0-9.-]+(/[^"'\s<>`)]*)""")
 _HASH_RE = re.compile(r"""#[a-z][a-z0-9_-]{1,31}""")
-_JS_MAXLEN_OBJ_RE = re.compile(
-    r"""\bmax[Ll]ength\s*[:=]\s*["']?(\d+)["']?""",
+_JS_MAXLEN_OBJ_RE = re.compile(r"""\bmax[Ll]ength\s*[:=]\s*["']?(\d+)["']?""")
+_DEFAULT_DOM_SINK_RE = re.compile(
+    r"""\b(?:render[A-Z]\w*|tbl)\s*\(\s*(?:el|byId|document\.getElementById|\$)\(\s*["']([A-Za-z0-9_-]+)["']\s*\)"""
+    r"""|(?:el|byId|document\.getElementById|\$)\(\s*["']([A-Za-z0-9_-]+)["']\s*\)\.replaceChildren\s*\(""",
 )
-_DOM_TABLE_WRITE_RE = re.compile(
-    r"""\b(?:renderTable|tbl)\s*\(\s*(?:el|byId|document\.getElementById)\(\s*["']([A-Za-z0-9_-]+)["']\s*\)""",
+_GENERIC_DELEGATE_RE = re.compile(
+    r"""\b(?:dispatchEvent|CustomEvent|BroadcastChannel)\b"""
+    r"""|\.(?:publish|emit|dispatch)\s*\("""
+    r"""|\b(?:[A-Za-z_$][\w$]*[Ll]oaders|handlers|registry)\s*(?:\[|\.[A-Za-z_$])""",
 )
-_DELEGATE_RE = re.compile(r"""\b(?:tabLoaders|runTabLoader|akasha\.publish|showPassResult)\b""")
-_QUERY_SECRET_RE = re.compile(
-    r"""[?&](?:api_key|apikey|token|pass|blindpass|secret|auth_key)\s*=\s*["']?\s*\+""",
-    re.IGNORECASE,
+_BASE_QUERY_SECRET_TERMS = (
+    "api_key", "apikey", "token", "secret", "auth_key",
+    "access_token", "password", "passwd", "pass_key", "passkey",
 )
 _SWALLOW_NON2XX_RE = re.compile(
     r"""if\s*\(\s*![A-Za-z_$][\w$]*\.ok\s*\)\s*(?:\{\s*)?return\s*(?:\[\]|\{\}|null|undefined|false)\s*;?""",
 )
 _REALTIME_OPEN_RE = re.compile(r"""\bnew\s+(?:WebSocket|EventSource)\s*\(""")
 _REALTIME_CLOSE_RE = re.compile(r"""\.(?:close|unsubscribe|disconnect|abort)\s*\(""")
-_ADAPTER_SIG_RE = re.compile(
-    r"""\b(?:createEphemeralClient|createRealtimeClient|createAkashaHooks|mountMaatOnboard)\b|/api/v1/(?:ephemeral|host|frame|vault)/""",
+_GENERIC_ADAPTER_CLIENT_RE = re.compile(
+    r"""(?:Authorization|X-API-Key|Bearer\s+)[\s\S]{0,600}?\bfetch\s*\("""
+    r"""|\bfetch\s*\([\s\S]{0,600}?(?:Authorization|X-API-Key|Bearer\s+)"""
+    r"""|\bnew\s+(?:WebSocket|EventSource)\s*\(""",
 )
 _FUNC_DECL_RE = re.compile(r"""\bfunction\s+([A-Za-z_$][\w$]*)\s*\(""")
 _HASH_HANDLER_RE = re.compile(r"""["']#([a-z][a-z0-9_-]{1,31})["']""")
-
-_DEFAULT_TOKEN_SEEDS: Tuple[Tuple[str, int, int, str], ...] = (
-    ("bp1_", 68, 68, "redeemable"),
-    ("bl_live_", 72, 72, "api_key"),
-    ("bl_test_", 72, 72, "api_key"),
-    ("bvml_", 69, 69, "session"),
-    ("BVPN-", 14, 14, "redeemable"),
-    ("acct_", 17, 37, "payout"),
-    ("lnurl1", 26, 240, "payout"),
-    ("lno1", 24, 240, "payout"),
-    ("bc1", 28, 90, "payout"),
-)
 
 
 @dataclass(frozen=True, slots=True)
@@ -120,6 +129,7 @@ class ContractIR:
     consumer_ids: FrozenSet[str]
     consumer_hashes: FrozenSet[str]
     consumer_routes: FrozenSet[str]
+    spec: MaatContractSpec = MaatContractSpec()
 
 
 def _merge_token(table: Dict[str, TokenSpec], spec: TokenSpec) -> None:
@@ -136,13 +146,21 @@ def _merge_token(table: Dict[str, TokenSpec], spec: TokenSpec) -> None:
     )
 
 
+def _infer_role_from_context(lhs: str, pfx: str) -> str:
+    low = f"{lhs} {pfx}".lower()
+    if any(k in low for k in ("order", "trace", "job", "ref_id", "receipt")):
+        return "reference"
+    if any(k in low for k in ("live_", "test_", "api_key", "apikey", "key_", "sk_", "pk_")):
+        return "api_key"
+    return "redeemable"
+
+
 def _infer_tokens_from_source(path: str, text: str, table: Dict[str, TokenSpec]) -> None:
     for m in _HEX_REGEX_RE.finditer(text):
         pfx = m.group(1)
         lo = len(pfx) + int(m.group(2))
         hi = len(pfx) + int(m.group(3) or m.group(2))
-        role = "api_key" if "live_" in pfx or "key" in pfx else "redeemable"
-        _merge_token(table, TokenSpec(pfx, lo, hi, role, path))
+        _merge_token(table, TokenSpec(pfx, lo, hi, _infer_role_from_context("", pfx), path))
     for m in _STRUCT_CODE_RE.finditer(text):
         pfx = m.group(1)
         seg = int(m.group(2))
@@ -151,12 +169,12 @@ def _infer_tokens_from_source(path: str, text: str, table: Dict[str, TokenSpec])
     for m in _RS_PREFIX_LEN_RE.finditer(text):
         pfx, body_len = m.group(1), int(m.group(2))
         total = len(pfx) + body_len
-        _merge_token(table, TokenSpec(pfx, total, total, "redeemable", path))
-    for m in _PY_MINT_HEX_RE.finditer(text):
-        pfx, nbytes = m.group(1), int(m.group(2))
-        total = len(pfx) + nbytes * 2
-        role = "reference" if "_op_" in pfx else "redeemable"
-        _merge_token(table, TokenSpec(pfx, total, total, role, path))
+        _merge_token(table, TokenSpec(pfx, total, total, _infer_role_from_context("", pfx), path))
+    for pat in (_PY_MINT_HEX_RE, _PY_FSTR_HEX_RE):
+        for m in pat.finditer(text):
+            lhs, pfx, nbytes = m.group(1) or "", m.group(2), int(m.group(3))
+            total = len(pfx) + nbytes * 2
+            _merge_token(table, TokenSpec(pfx, total, total, _infer_role_from_context(lhs, pfx), path))
 
 
 def _hinted_prefixes(text: str, known: Dict[str, TokenSpec]) -> Tuple[str, ...]:
@@ -214,41 +232,79 @@ class _HtmlSlotParser(HTMLParser):
             ml = int(raw_ml) if raw_ml.isdigit() else None
             ph = amap.get("placeholder", "")
             lbl = amap.get("aria-label", "") or self.labels_by_for.get(eid, "") or wrap_lbl
-            hints = _hinted_prefixes(f"{ph} {lbl}", self.known)
+            extra_hint = " ".join(filter(None, (
+                amap.get("data-maat-accepts", ""),
+                amap.get("data-maat-token", ""),
+                amap.get("pattern", ""),
+            )))
+            hints = _hinted_prefixes(f"{ph} {lbl} {extra_hint}", self.known)
             out.append(InputSlot(self.path, line, eid, itype, ml, ph, lbl, hints))
         return out
 
 
-def _extract_js_dom_writers(path: str, text: str) -> List[DomWriter]:
+def _compile_delegate_re(extra_delegates: Sequence[str]) -> re.Pattern[str]:
+    if not extra_delegates:
+        return _GENERIC_DELEGATE_RE
+    extra = "|".join(re.escape(d) for d in extra_delegates if d)
+    return re.compile(_GENERIC_DELEGATE_RE.pattern + (f"|\\b(?:{extra})\\b" if extra else ""))
+
+
+def _compile_sink_re(extra_sinks: Sequence[str]) -> re.Pattern[str]:
+    if not extra_sinks:
+        return _DEFAULT_DOM_SINK_RE
+    extra = "|".join(re.escape(s) for s in extra_sinks if s)
+    if not extra:
+        return _DEFAULT_DOM_SINK_RE
+    return re.compile(
+        _DEFAULT_DOM_SINK_RE.pattern
+        + r"""|\b(?:""" + extra + r""")\s*\(\s*(?:el|byId|document\.getElementById|\$)\(\s*["']([A-Za-z0-9_-]+)["']\s*\)"""
+    )
+
+
+def _extract_js_dom_writers(
+    path: str,
+    text: str,
+    sink_re: re.Pattern[str],
+    delegate_re: re.Pattern[str],
+    owner_by_id: Dict[str, str],
+) -> List[DomWriter]:
     writers: List[DomWriter] = []
     fn_spans: List[Tuple[int, int, str]] = []
     matches = list(_FUNC_DECL_RE.finditer(text))
     for i, m in enumerate(matches):
         end = matches[i + 1].start() if i + 1 < len(matches) else len(text)
         fn_spans.append((m.start(), end, m.group(1)))
-    for m in _DOM_TABLE_WRITE_RE.finditer(text):
+    for m in sink_re.finditer(text):
         pos = m.start()
         line = text.count("\n", 0, pos) + 1
-        tid = m.group(1)
+        tid = next((g for g in m.groups() if g), "")
+        if not tid:
+            continue
         fn_name, body = "<module>", text[max(0, pos - 400):min(len(text), pos + 400)]
         for s, e, nm in fn_spans:
             if s <= pos < e:
                 fn_name, body = nm, text[s:e]
                 break
-        writers.append(DomWriter(path, line, tid, fn_name, bool(_DELEGATE_RE.search(body))))
+        owner_name = owner_by_id.get(tid, "")
+        delegates = bool(delegate_re.search(body)) or bool(owner_name and owner_name in body)
+        writers.append(DomWriter(path, line, tid, fn_name, delegates))
     return writers
 
 
 def _extract_emissions(path: str, text: str, known: Dict[str, TokenSpec]) -> List[ProducerEmission]:
+    """Infer emitted token + destination URL/hash pairs without hardcoding product names."""
     out: List[ProducerEmission] = []
+    active_pfxs = [p for p in sorted(known) if known[p].role in ("redeemable", "api_key")]
     lines = text.splitlines()
     for idx, ln in enumerate(lines):
-        if not any(k in ln for k in ("Activation", "Pass Key", "API key", "bl_live_", "bp1_", "email", "mail_text")):
-            continue
-        window = "\n".join(lines[max(0, idx - 3):min(len(lines), idx + 12)])
-        pfxs = [p for p in sorted(known) if known[p].role in ("redeemable", "api_key") and p in ln]
+        pfxs = [p for p in active_pfxs if p in ln]
+        for em_m in _ELLIPSIS_PFX_RE.finditer(ln):
+            epfx = em_m.group(1)
+            if epfx not in pfxs:
+                pfxs.append(epfx)
         if not pfxs:
             continue
+        window = "\n".join(lines[max(0, idx - 3):min(len(lines), idx + 12)])
         paths: List[str] = []
         hashes: List[str] = []
         for um in _URL_RE.finditer(window):
@@ -277,17 +333,21 @@ def build_contract_ir(
     server_files: Sequence[Path],
     consumer_files: Sequence[Path] = (),
     extra_tokens: Sequence[Dict[str, Any]] = (),
+    contract_spec: Optional[MaatContractSpec] = None,
 ) -> ContractIR:
-    """Single-pass builder producing immutable ContractIR across producer & consumer."""
-    tokens: Dict[str, TokenSpec] = {
-        p: TokenSpec(p, lo, hi, role, "seed") for p, lo, hi, role in _DEFAULT_TOKEN_SEEDS
-    }
-    for tok in extra_tokens:
-        if isinstance(tok, dict) and isinstance(tok.get("prefix"), str):
+    """Single-pass builder producing immutable ContractIR with zero product hardcoding."""
+    page_spec = extract_page_contract_spec(html, ui_path)
+    merged_spec = merge_contract_specs(page_spec, contract_spec)
+
+    tokens: Dict[str, TokenSpec] = {}
+    for tok in list(merged_spec.tokens) + list(extra_tokens):
+        if isinstance(tok, dict) and isinstance(tok.get("prefix"), str) and tok["prefix"]:
             pfx = tok["prefix"]
             lo = int(tok.get("min_len", len(pfx)))
             hi = int(tok.get("max_len", lo))
-            _merge_token(tokens, TokenSpec(pfx, lo, hi, str(tok.get("role", "redeemable")), "spec"))
+            _merge_token(tokens, TokenSpec(
+                pfx, lo, hi, str(tok.get("role", "redeemable")), str(tok.get("source", "spec")),
+            ))
 
     all_texts: List[Tuple[str, str]] = [(ui_path, html)] + list(js_files)
     srv_texts: List[Tuple[str, str]] = []
@@ -296,8 +356,20 @@ def build_contract_ir(
             txt = p.read_text("utf-8", errors="replace")
             srv_texts.append((str(p), txt))
             all_texts.append((str(p), txt))
+
+    cons_pool: List[Path] = list(consumer_files)
+    for cpath_str in merged_spec.consumers:
+        cp = Path(cpath_str)
+        if cp.is_file() and cp not in cons_pool:
+            cons_pool.append(cp)
+        elif cp.is_dir():
+            for child in sorted(cp.rglob("*")):
+                if child.is_file() and child.suffix.lower() in (".html", ".htm", ".js", ".mjs", ".ts", ".py", ".rs"):
+                    if child not in cons_pool:
+                        cons_pool.append(child)
+
     cons_texts: List[Tuple[str, str]] = []
-    for p in consumer_files:
+    for p in cons_pool:
         if p.is_file():
             txt = p.read_text("utf-8", errors="replace")
             cons_texts.append((str(p), txt))
@@ -336,7 +408,7 @@ def build_contract_ir(
                 cons_prefixes.add(pfx)
         for hm in _HASH_HANDLER_RE.finditer(txt):
             cons_hashes.add("#" + hm.group(1))
-        for rm in re.finditer(r"""["'](/(?:vpn/)?api/[A-Za-z0-9_./-]+)["']""", txt):
+        for rm in re.finditer(r"""["'](/[A-Za-z0-9_./-]*/api/[A-Za-z0-9_./-]+|/api/[A-Za-z0-9_./-]+)["']""", txt):
             cons_routes.add(rm.group(1))
     for jp, jtxt in js_files:
         for hm in _HASH_HANDLER_RE.finditer(jtxt):
@@ -386,13 +458,20 @@ def build_contract_ir(
             slot.maxlength, slot.placeholder, slot.label, tuple(sorted(merged)),
         ))
 
+    sink_re = _compile_sink_re(merged_spec.dom_sinks)
+    delegate_re = _compile_delegate_re(merged_spec.delegates)
+    owner_by_id = dict(merged_spec.owners)
     writers: List[DomWriter] = []
     for jp, jtxt in js_files:
-        writers.extend(_extract_js_dom_writers(jp, jtxt))
+        writers.extend(_extract_js_dom_writers(jp, jtxt, sink_re, delegate_re, owner_by_id))
 
     emissions: List[ProducerEmission] = []
     for sp, stxt in srv_texts + list(js_files):
         emissions.extend(_extract_emissions(sp, stxt, tokens))
+    for em in emissions:
+        for _cp, ctxt in cons_texts:
+            if em.prefix in ctxt:
+                cons_prefixes.add(em.prefix)
 
     return ContractIR(
         tokens=tokens,
@@ -403,7 +482,17 @@ def build_contract_ir(
         consumer_ids=frozenset(dom_ids),
         consumer_hashes=frozenset(cons_hashes),
         consumer_routes=frozenset(cons_routes),
+        spec=merged_spec,
     )
+
+
+def _compile_query_secret_re(extra_fields: Sequence[str]) -> re.Pattern[str]:
+    terms = list(_BASE_QUERY_SECRET_TERMS)
+    for f in extra_fields:
+        if f and f not in terms:
+            terms.append(f)
+    body = "|".join(re.escape(t) for t in terms)
+    return re.compile(r"""[?&](?:""" + body + r""")\s*=\s*["']?\s*\+""", re.IGNORECASE)
 
 
 def check_maat_28(
@@ -415,10 +504,26 @@ def check_maat_28(
     consumer_files: Sequence[Path] = (),
     adapter_files: Sequence[Path] = (),
     extra_tokens: Sequence[Dict[str, Any]] = (),
+    contract_spec: Optional[MaatContractSpec] = None,
 ) -> List[Dict[str, str]]:
-    """Run MAAT-28a/b/c/d typed closure laws over producer, consumer, and drop-in adapters."""
-    ir = build_contract_ir(html, ui_path, js_files, server_files, consumer_files, extra_tokens)
+    """Run MAAT-28a/b/c/d/e typed closure laws over producer, consumer, adapters & UI actions."""
+    ir = build_contract_ir(
+        html, ui_path, js_files, server_files,
+        consumer_files=consumer_files,
+        extra_tokens=extra_tokens,
+        contract_spec=contract_spec,
+    )
     findings: List[Dict[str, str]] = []
+
+    for err in ir.spec.errors:
+        findings.append(make_finding(
+            "MAAT-28",
+            "MAAT-28-spec",
+            err,
+            "Fix the in-page data-maat-* / application/maat+json declaration or maat.contract.json schema.",
+            ui_path,
+            "1",
+        ))
 
     # MAAT-28a: InputCapacityLaw (maxlength >= required token max_len)
     for slot in ir.inputs:
@@ -436,8 +541,9 @@ def check_maat_28(
                     str(slot.line),
                 ))
 
-    # MAAT-28b: ProducerConsumerClosureLaw (when consumer surfaces are supplied)
-    if consumer_files:
+    # MAAT-28b: ProducerConsumerClosureLaw (when consumer surfaces are supplied or declared in spec)
+    has_consumers = bool(consumer_files or ir.spec.consumers)
+    if has_consumers:
         seen_28b: Set[Tuple[str, str]] = set()
         for em in ir.emissions:
             if em.prefix not in ir.consumer_prefixes and ("pfx", em.prefix) not in seen_28b:
@@ -463,7 +569,7 @@ def check_maat_28(
                         str(em.line),
                     ))
 
-    # MAAT-28c: SingleWriterDomOwnershipLaw (no uncoordinated split-writer DOM collisions)
+    # MAAT-28c: SingleWriterDomOwnershipLaw (split-writer container/table collision detection)
     by_target: Dict[str, List[DomWriter]] = {}
     for w in ir.dom_writers:
         by_target.setdefault(w.target_id, []).append(w)
@@ -475,30 +581,50 @@ def check_maat_28(
             findings.append(make_finding(
                 "MAAT-28",
                 "MAAT-28c",
-                f"Split-writer DOM collision on #{tid}: multiple files ({files_str}) render tables without delegating through a single dispatcher.",
-                f"Delegate all #{tid} renders through one authoritative tab loader or Akasha event channel.",
+                f"Split-writer DOM collision on #{tid}: multiple files ({files_str}) render into #{tid} without delegating through a single dispatcher.",
+                f"Delegate all #{tid} renders through one authoritative loader, event channel, or data-maat-owner dispatcher.",
                 first.file,
                 str(first.line),
             ))
 
-    # MAAT-28d: DropInAdapterContractLaw (scales across all 6 blindlabs.ai/dropin tracks)
+    # MAAT-28d: ClientAdapterContractLaw (explicit --adapter, spec.adapters, or generic client modules)
     adapter_pool: List[Tuple[str, str]] = []
     seen_ap: Set[str] = set()
-    for p in adapter_files:
+    adap_paths: List[Path] = list(adapter_files)
+    for ap_str in ir.spec.adapters:
+        ap = Path(ap_str)
+        if ap.is_file() and ap not in adap_paths:
+            adap_paths.append(ap)
+        elif ap.is_dir():
+            for child in sorted(ap.rglob("*.js")):
+                if child.is_file() and child not in adap_paths:
+                    adap_paths.append(child)
+    for p in adap_paths:
         if p.is_file() and str(p) not in seen_ap:
             seen_ap.add(str(p))
             adapter_pool.append((str(p), p.read_text("utf-8", errors="replace")))
+
+    marker_re = (
+        re.compile("|".join(re.escape(m) for m in ir.spec.adapter_markers if m))
+        if ir.spec.adapter_markers
+        else None
+    )
     for jp, jtxt in js_files:
-        if jp not in seen_ap and _ADAPTER_SIG_RE.search(jtxt):
+        if jp not in seen_ap and (
+            (marker_re is not None and marker_re.search(jtxt))
+            or _GENERIC_ADAPTER_CLIENT_RE.search(jtxt)
+        ):
             seen_ap.add(jp)
             adapter_pool.append((jp, jtxt))
+
+    query_secret_re = _compile_query_secret_re(ir.spec.secret_fields)
     for ap, atxt in adapter_pool:
-        for m in _QUERY_SECRET_RE.finditer(atxt):
+        for m in query_secret_re.finditer(atxt):
             ln = atxt.count("\n", 0, m.start()) + 1
             findings.append(make_finding(
                 "MAAT-28",
                 "MAAT-28d",
-                "Drop-in adapter transmits credential/token in URL query string instead of Authorization/X-API-Key header.",
+                "Client adapter transmits credential/token in URL query string instead of Authorization/X-API-Key header.",
                 "Move credentials into Authorization: Bearer or X-API-Key HTTP headers.",
                 ap,
                 str(ln),
@@ -508,8 +634,8 @@ def check_maat_28(
             findings.append(make_finding(
                 "MAAT-28",
                 "MAAT-28d",
-                "Drop-in adapter swallows non-2xx HTTP status (e.g. 422 route-away / 401 auth) into empty fallback.",
-                "Throw an Error or return { ok: false, status } so callers see 422 route-away and auth errors.",
+                "Client adapter swallows non-2xx HTTP status (e.g. 422 / 401) into empty fallback.",
+                "Throw an Error or return { ok: false, status } so callers see upstream errors.",
                 ap,
                 str(ln),
             ))
@@ -517,11 +643,14 @@ def check_maat_28(
             findings.append(make_finding(
                 "MAAT-28",
                 "MAAT-28d",
-                "Realtime drop-in adapter opens WebSocket/EventSource without exposing close/unsubscribe/disconnect teardown.",
+                "Realtime client adapter opens WebSocket/EventSource without exposing close/unsubscribe/disconnect teardown.",
                 "Provide and wire a teardown method calling .close() / unsubscribe() to prevent socket leaks.",
                 ap,
                 "1",
             ))
+
+    # MAAT-28e: ActionFeedbackAndSinkClosureLaw (copy buttons, phantom lookup sinks, hidden scope sinks)
+    findings.extend(check_maat_28e_actions(html, ui_path, js_files, ir.spec))
 
     return findings
 
@@ -594,7 +723,9 @@ def run_dom_input_probe(
 
 
 def validate_dom_step(raw: Dict[str, Any], label: str) -> Dict[str, Any]:
-    """Validate a declarative kind='dom_input_check' step."""
+    """Validate declarative kind='dom_input_check' or kind='dom_action_check' steps."""
+    if raw.get("kind") == "dom_action_check":
+        return validate_dom_action_step(raw, label)
     sid = raw.get("id", "")
     if not isinstance(sid, str) or not sid or not re.match(r"^[A-Za-z0-9_.-]+$", sid):
         raise ValueError(f"{label}.id must match [A-Za-z0-9_.-]+")
@@ -622,6 +753,23 @@ def validate_dom_step(raw: Dict[str, Any], label: str) -> Dict[str, Any]:
     if isinstance(raw.get("js_classifier"), dict):
         out["js_classifier"] = dict(raw["js_classifier"])
     return out
+
+
+def run_dom_step(
+    step: Dict[str, Any],
+    scope: Dict[str, Any],
+    spec_dir: Path,
+    render_fn: Any,
+) -> Tuple[bool, str]:
+    """Unified Wizard DOM step dispatcher for contract_runner.py."""
+    if step.get("kind") == "dom_action_check":
+        seed_raw = step.get("seed_text") or {}
+        seed_rendered = {k: str(render_fn(v, scope)) for k, v in seed_raw.items()}
+        exp_raw = str(step.get("expect_clipboard") or "")
+        exp_rendered = str(render_fn(exp_raw, scope)) if exp_raw else ""
+        return run_dom_action_probe(step, spec_dir, rendered_seed=seed_rendered, rendered_expect=exp_rendered)
+    tok_val = render_fn(step["token"], scope)
+    return run_dom_input_probe(step, str(tok_val), spec_dir)
 
 
 def validate_truncated_ko(raw_tt: Any, val_step_fn: Any, norm_status_fn: Any) -> List[Dict[str, Any]]:
@@ -693,12 +841,20 @@ __all__ = [
     "ContractIR",
     "DomWriter",
     "InputSlot",
+    "MaatContractSpec",
     "ProducerEmission",
     "TokenSpec",
     "build_contract_ir",
     "check_maat_28",
+    "discover_contract_spec",
+    "extract_page_contract_spec",
+    "load_contract_spec",
+    "merge_contract_specs",
+    "run_dom_action_probe",
     "run_dom_input_probe",
+    "run_dom_step",
     "run_truncated_token_ko",
+    "validate_dom_action_step",
     "validate_dom_step",
     "validate_truncated_ko",
 ]

@@ -3956,8 +3956,14 @@ def _run_maat_e2e_rules(
     findings: List[Dict[str, str]],
     consumer_paths: Optional[Sequence[Path]] = None,
     adapter_paths: Optional[Sequence[Path]] = None,
+    contract_path: Optional[Path] = None,
 ) -> None:
-    from maat_e2e.contract_ir import check_maat_28  # noqa: E402
+    from maat_e2e.contract_ir import (  # noqa: E402
+        check_maat_28,
+        discover_contract_spec,
+        load_contract_spec,
+        merge_contract_specs,
+    )
     from maat_e2e.race_money_a11y import check_maat_25, check_maat_26, check_maat_27  # noqa: E402
     from maat_e2e.taint_lifecycle import check_maat_22, check_maat_23  # noqa: E402
     from maat_e2e.wire_parity import check_maat_21  # noqa: E402
@@ -3997,6 +4003,10 @@ def _run_maat_e2e_rules(
     findings.extend(check_maat_27(html, js_files))
     cons_files = _expand_upstream_paths(consumer_paths)
     adap_files = _expand_upstream_paths(adapter_paths)
+    ext_spec = merge_contract_specs(
+        discover_contract_spec(ui_path),
+        load_contract_spec(contract_path) if contract_path is not None else None,
+    )
     findings.extend(check_maat_28(
         html,
         str(ui_path),
@@ -4004,6 +4014,7 @@ def _run_maat_e2e_rules(
         srv_files + ups_files,
         consumer_files=cons_files,
         adapter_files=adap_files,
+        contract_spec=ext_spec,
     ))
 
 
@@ -4018,6 +4029,7 @@ def check_app(
     upstream_paths: Optional[Sequence[Path]] = None,
     consumer_paths: Optional[Sequence[Path]] = None,
     adapter_paths: Optional[Sequence[Path]] = None,
+    contract_path: Optional[Path] = None,
 ) -> Dict[str, Any]:
     """Run all active MAAT-01..MAAT-28 rules and return a structured report."""
     findings: List[Dict[str, str]] = []
@@ -4193,6 +4205,7 @@ def check_app(
         findings,
         consumer_paths=consumer_paths,
         adapter_paths=adapter_paths,
+        contract_path=contract_path,
     )
     if rule_prefix != "MAAT":
         for f in findings:
@@ -4305,6 +4318,7 @@ def main(argv: Optional[List[str]] = None, default_rule_prefix: str = "MAAT") ->
     parser.add_argument("--upstream", action="append", default=[], help="Optional upstream file or directory for MAAT-21/MAAT-26/MAAT-28 parity")
     parser.add_argument("--consumer", action="append", default=[], help="Optional consumer UI/API file or directory for MAAT-28 producer->consumer closure")
     parser.add_argument("--adapter", action="append", default=[], help="Optional drop-in adapter file or directory for MAAT-28d contract audit")
+    parser.add_argument("--contract", default=None, help="Optional client maat.contract.json spec routed into ContractIR (auto-discovers sibling maat.contract.json)")
     parser.add_argument("--api-e2e", action="store_true", help="Run MAAT-20 real HTTP API E2E contract & counterfactual checks")
     parser.add_argument("--api-e2e-url", default=None, help="Optional live base URL for --api-e2e or --e2e-spec probe")
     parser.add_argument("--consumer-url", default="", help="Optional consumer base URL for cross-app --e2e-spec steps (target='consumer')")
@@ -4380,6 +4394,7 @@ def main(argv: Optional[List[str]] = None, default_rule_prefix: str = "MAAT") ->
             upstream_paths=upstream_paths,
             consumer_paths=consumer_paths,
             adapter_paths=adapter_paths,
+            contract_path=Path(args.contract) if args.contract else None,
         )
         if changed_paths is not None:
             _filter_report_for_diff(

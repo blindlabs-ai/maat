@@ -87,6 +87,22 @@
       }
     },
     {
+      "id": "consumer_copy_action_check",
+      "kind": "dom_action_check",
+      "html_file": "../blindvpn/web_vpn/index.html",
+      "button_id": "btnCopyActiveAccount",
+      "module_file": "../blindvpn/web_vpn/refund_ui.js",
+      "mount_fn": "createCryptoCheckoutController",
+      "unhide_ids": ["offerModal", "checkoutStep3", "blindPassActiveBox"],
+      "seed_text": {
+        "activeAccountNumber": "Active Pass (30d left)",
+        "activeBlindPassToken": "{{code}}"
+      },
+      "expect_clipboard": "{{code}}",
+      "assert_visible_feedback": true,
+      "assert_fallback_on_reject": true
+    },
+    {
       "id": "consumer_redeem_pass",
       "target": "consumer",
       "method": "POST",

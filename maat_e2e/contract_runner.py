@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from . import make_finding
-from .contract_ir import run_dom_input_probe, run_truncated_token_ko, validate_dom_step, validate_truncated_ko
+from .contract_ir import run_dom_step, run_truncated_token_ko, validate_dom_step, validate_truncated_ko
 
 _ALLOWED_METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"})
 _MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
@@ -125,7 +125,7 @@ def _scan_tpl_vars(value: Any, label: str, out: Set[str]) -> None:
 def _val_step(raw: Any, label: str, *, req_id: bool, def_status: Sequence[int]) -> Dict[str, Any]:
     if not isinstance(raw, dict):
         raise ValueError(f"{label} must be an object")
-    if raw.get("kind") == "dom_input_check":
+    if raw.get("kind") in ("dom_input_check", "dom_action_check"):
         return validate_dom_step(raw, label)
     sid = raw.get("id", "")
     if (req_id or sid) and (not isinstance(sid, str) or not _STEP_ID_RE.match(sid)):
@@ -745,12 +745,11 @@ def run_e2e_contract(
 
     try:
         for st in spec["steps"]:
-            if st.get("kind") == "dom_input_check":
-                tok_val = _render_val(st["token"], scope)
-                passed, detail = run_dom_input_probe(st, str(tok_val), spec_dir)
-                step_verdicts.append({"id": st["id"], "method": "DOM", "path": st["path"], "passed": passed, "status": 200 if passed else 422, "detail": detail})
+            if st.get("kind") in ("dom_input_check", "dom_action_check"):
+                passed, detail = run_dom_step(st, scope, spec_dir, _render_val)
+                step_verdicts.append({"id": st["id"], "method": st["method"], "path": st["path"], "passed": passed, "status": 200 if passed else 422, "detail": detail})
                 if not passed:
-                    findings.append(make_finding("MAAT-E2E", f"step:{st['id']}", f"DOM {st['path']}: {detail}", "Ensure consumer HTML maxlength and JS classifier accept minted tokens.", spec_file, "1"))
+                    findings.append(make_finding("MAAT-E2E", f"step:{st['id']}", f"{st['method']} {st['path']}: {detail}", "Ensure consumer DOM inputs, action handlers, and visible feedback satisfy the contract.", spec_file, "1"))
                 continue
             step_base = clean_cons if st.get("target") == "consumer" and clean_cons else clean_base
             step_tok = None if st.get("target") == "consumer" and clean_cons else tok

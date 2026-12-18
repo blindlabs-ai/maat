@@ -133,17 +133,18 @@ PYTHONDONTWRITEBYTECODE=1 python3 maat_mirror.py \
 | `MAAT-25` | Double-submit & race safety (`MAAT-25a..c`): in-flight button/form locks, non-empty mutating fetch `.catch(...)`, and billing `Idempotency-Key` checks |
 | `MAAT-26` | Integer-only money & zero-decimal currency safety (`MAAT-26a..c`): no float math on `*_cents`/`*_bps`, webhook `currency` checks, and `JPY`/`KRW`/`VND`/`CLP` `x100` guard |
 | `MAAT-27` | Deterministic WCAG 2.2 AA (`MAAT-27a..d`): labeled form controls, escape/closeable labeled `<dialog>`, keyboard-accessible interactive elements, and explicit `<button type="...">` inside `<form>` |
-| `MAAT-28` | Typed Token-Contract IR & Drop-In Closure (`MAAT-28a..d`): `<input maxlength>` vs. inferred token length (`bp1_`, `bl_live_`, etc.), producer-to-consumer token & `#hash` closure (`--consumer`), single-writer DOM ownership, and drop-in adapter contracts (`--adapter`) |
+| `MAAT-28` | Zero-Hardcoding Typed Contract IR & Action Closure (`MAAT-28a..e`): inferred or page-declared (`data-maat-*`, `<script type="application/maat+json">`, HTML5 `pattern`, `--contract` / `maat.contract.json`) token length vs. `<input maxlength>`, producer-to-consumer token & `#hash` closure (`--consumer`), split-writer DOM container/table collision detection, client adapter contracts (`--adapter`), and interactive Copy/Action feedback visibility & phantom-sink closure |
 
 ### Full-Stack E2E, SARIF 2.1.0, Diff & Codemod CLI
 
 ```bash
-# Audit any Vanilla/React/FastAPI/Express/Axum/Go app + cross-app consumer & drop-in adapters + SARIF 2.1.0
+# Audit any Vanilla/React/FastAPI/Express/Axum/Go app + in-page ontology or client maat.contract.json + SARIF 2.1.0
 PYTHONDONTWRITEBYTECODE=1 python3 maat_check.py \
   --ui app/index.html --server app/server.py --upstream services/payments.rs \
-  --consumer web/index.html --adapter adapters/ --sarif --receipt /tmp/maat-receipt.json
+  --consumer web/index.html --adapter adapters/ --contract maat.contract.json \
+  --sarif --receipt /tmp/maat-receipt.json
 
-# Run declarative cross-app E2E spec with DOM shadow probes + 6-way counterfactual knockouts (including truncated_token)
+# Run declarative cross-app E2E spec with DOM input/action shadow probes + 6-way counterfactual knockouts
 PYTHONDONTWRITEBYTECODE=1 python3 maat_check.py \
   --e2e-spec maat.e2e.dropin.json --api-e2e-url http://127.0.0.1:8787 \
   --consumer-url http://127.0.0.1:8099 --knockouts --receipt /tmp/e2e-receipt.json
