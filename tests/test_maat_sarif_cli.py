@@ -464,7 +464,7 @@ class TestMaatSarifCli(unittest.TestCase):
             self_rep = maat_check.run_self_audit(_ROOT)
             self.assertTrue(self_rep["ok"], self_rep["findings"])
             e2e_checked = [f for f in self_rep["checked_files"] if f.startswith("maat_e2e/")]
-            self.assertEqual(len(e2e_checked), 13, e2e_checked)
+            self.assertEqual(len(e2e_checked), 14, e2e_checked)
 
 
 if __name__ == "__main__":

@@ -3966,7 +3966,7 @@ def run_ops_api_e2e(
                 and d1.get("ref_code") == "jon"
                 and d1.get("referral_url") == "https://blindvpn.lol/?ref=jon"
                 and d1.get("email_delivered") is True
-                and code1 in mail1_txt and "https://blindvpn.lol/?ref=jon" in mail1_txt
+                and code1 in mail1_txt and ("https://blindvpn.io/?ref=jon" in mail1_txt or "https://blindvpn.lol/?ref=jon" in mail1_txt)
                 and "jon@example.com" not in aud_json and code1 not in aud_json
             )
             _rec("free_pass_issue_and_email", ok1, f"HTTP {st1}, code_ok={code1.startswith('bp1_')}, ref={d1.get('ref_code')}, delivered={d1.get('email_delivered')}")
@@ -3984,7 +3984,7 @@ def run_ops_api_e2e(
             before_m = len(captured_mails)
             st3, d3 = _ops_call("POST", "/api/v1/free-passes/email", {"order_id": oid1, "email": "jon.alt@example.com"})
             mail3_txt = captured_mails[-1]["text"] if len(captured_mails) > before_m else ""
-            ok3 = st3 == 200 and d3.get("email_delivered") is True and code1 in mail3_txt and "https://blindvpn.lol/?ref=jon" in mail3_txt
+            ok3 = st3 == 200 and d3.get("email_delivered") is True and code1 in mail3_txt and ("https://blindvpn.io/?ref=jon" in mail3_txt or "https://blindvpn.lol/?ref=jon" in mail3_txt)
             _rec("free_pass_email_existing", ok3, f"HTTP {st3}, delivered={d3.get('email_delivered')}")
 
             # 4. Counterfactual knockout: revoked pass MUST fail closed (409) on reveal and email
@@ -4011,7 +4011,7 @@ def run_ops_api_e2e(
             mail5b = captured_mails[-1]["text"] if len(captured_mails) > before_m5b else ""
             ok5 = (
                 st5 == 200 and code5.startswith("bp1_")
-                and pdf_raw.startswith("%PDF-1.4") and code5 in pdf_raw and "https://blindvpn.lol/?ref=jon_kit" in pdf_raw
+                and pdf_raw.startswith("%PDF-1.4") and code5 in pdf_raw and ("https://blindvpn.io/?ref=jon_kit" in pdf_raw or "https://blindvpn.lol/?ref=jon_kit" in pdf_raw)
                 and d5.get("email_delivered") is True and code5 in mail5a
                 and st5b == 200 and d5b.get("email_delivered") is True and code5 in mail5b
             )

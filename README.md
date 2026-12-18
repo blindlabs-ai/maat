@@ -31,7 +31,49 @@ Every Maat artifact is weighed against strict deterministic budgets before shipp
 
 ---
 
-## Quickstart
+## Default JavaScript / TypeScript SDK (`maat-akasha.mjs` + `maat-akasha.d.ts`)
+
+Import one zero-dependency ES Module directly in Browsers, React/Next.js, Vite, Cloudflare Workers, Deno, or Node.js 22+ with full TypeScript types out of the box:
+
+```ts
+import {
+  createDataClient,
+  createBlindClient,
+  createRealtimeClient,
+  createEphemeralClient,
+  defineContract
+} from "https://blindlabs.ai/cdn/maat-akasha.mjs";
+
+// 1. Declare typed token formats, allowed UI messages, and slot ownership checks
+const contract = defineContract({
+  tokens: { apiKey: { prefix: "key_", minLength: 16, maxLength: 72 } },
+  messages: ["REFRESH", "SAVE"],
+  writers: { "#resultsTable": "resultsView" },
+  e2eeRequired: true
+});
+
+// 2. End-to-end encrypted query where only this client can decrypt the answer
+const blind = createBlindClient({
+  url: "https://blindlabs.ai/ai/api/blind",
+  vaultSecret: myLocalDeviceSecret,
+  vaultNamespace: "workspace-1"
+});
+await blind.upsertZeroKeyDoc("personal_kb", "doc-1", { title: "Launch Notes", content: "Private text" });
+const reply = await blind.askEncrypted("Summarize my launch notes");
+
+// 3. Full SQL, BlindJSONB, BlindOpaque, Assets & automatic HTTP 402 payment handling
+const data = createDataClient({
+  baseUrl: "https://api.blindlabs.ai",
+  token: process.env.API_TOKEN
+});
+const rows = await data.queryJson("SELECT COUNT(*) FROM events");
+```
+
+Classic script-tag bundles (`maat-akasha.min.js` + `adapters/maat-akasha-{blind,core,react,realtime,upstash}.js`) remain available for zero-build HTML pages.
+
+---
+
+## Quickstart (Safe-DOM UI Kit)
 
 Load `maat.min.js` alongside `maat-tokens.css`, `maat-kit.min.js`, and `maat-layout-lint.min.js`:
 
@@ -133,12 +175,12 @@ PYTHONDONTWRITEBYTECODE=1 python3 maat_mirror.py \
 | `MAAT-25` | Double-submit & race safety (`MAAT-25a..c`): in-flight button/form locks, non-empty mutating fetch `.catch(...)`, and billing `Idempotency-Key` checks |
 | `MAAT-26` | Integer-only money & zero-decimal currency safety (`MAAT-26a..c`): no float math on `*_cents`/`*_bps`, webhook `currency` checks, and `JPY`/`KRW`/`VND`/`CLP` `x100` guard |
 | `MAAT-27` | Deterministic WCAG 2.2 AA (`MAAT-27a..d`): labeled form controls, escape/closeable labeled `<dialog>`, keyboard-accessible interactive elements, and explicit `<button type="...">` inside `<form>` |
-| `MAAT-28` | Zero-Hardcoding Typed Contract IR & Action Closure (`MAAT-28a..e`): inferred or page-declared (`data-maat-*`, `<script type="application/maat+json">`, HTML5 `pattern`, `--contract` / `maat.contract.json`) token length vs. `<input maxlength>`, producer-to-consumer token & `#hash` closure (`--consumer`), split-writer DOM container/table collision detection, client adapter contracts (`--adapter`), and interactive Copy/Action feedback visibility & phantom-sink closure |
+| `MAAT-28` | Zero-Hardcoding Contract & Action Checks (`MAAT-28a..e`): inferred or page-declared (`data-maat-*`, `<script type="application/maat+json">`, HTML5 `pattern`, `--contract` / `maat.contract.json`) token length vs. `<input maxlength>`, producer-to-consumer token & `#hash` closure (`--consumer`), split-writer DOM container/table collision detection, client adapter contracts (`--adapter`), and interactive Copy/Action feedback visibility & phantom-sink closure |
 
 ### Full-Stack E2E, SARIF 2.1.0, Diff & Codemod CLI
 
 ```bash
-# Audit any Vanilla/React/FastAPI/Express/Axum/Go app + in-page ontology or client maat.contract.json + SARIF 2.1.0
+# Audit any Vanilla/React/FastAPI/Express/Axum/Go app + declarative data-maat-* attributes or maat.contract.json + SARIF 2.1.0
 PYTHONDONTWRITEBYTECODE=1 python3 maat_check.py \
   --ui app/index.html --server app/server.py --upstream services/payments.rs \
   --consumer web/index.html --adapter adapters/ --contract maat.contract.json \

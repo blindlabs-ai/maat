@@ -1071,5 +1071,5 @@
     };
 
   typeof module == "object" && module?.exports && (module.exports = MAAT);
-  R && (R.Maat = MAAT);
+  R && (R.Maat = R.Maat ? Object.assign({}, R.Maat, MAAT) : MAAT);
 })(typeof globalThis != "undefined" ? globalThis : this);

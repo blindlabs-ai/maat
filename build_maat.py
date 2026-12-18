@@ -25,6 +25,7 @@ MAX_TOKENS_BYTES = 4096
 MAX_LINT_BYTES = 8192
 MAX_STOREFRONT_CSS_BYTES = 4096
 MAX_STORE_JS_BYTES = 6144
+MAX_AKASHA_JS_BYTES = 16384
 
 # Constructed dynamically so this file itself never contains raw sink literals.
 _FORBIDDEN_SUBSTRINGS: Tuple[Tuple[str, str], ...] = (
@@ -914,6 +915,15 @@ def main(argv: Optional[List[str]] = None) -> int:
         here / "maat-storefront.css",
         max_bytes=MAX_STOREFRONT_CSS_BYTES,
     )
+    akasha_res = build_and_verify(
+        src_path=here / "maat-akasha.js",
+        out_path=here / "maat-akasha.min.js",
+        check_only=args.check,
+        sync_paths=[],
+        require_node=args.require_node,
+        max_bytes=MAX_AKASHA_JS_BYTES,
+        inclusive=True,
+    )
 
     all_errors = (
         list(core_res["errors"])
@@ -922,6 +932,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         + list(lint_res["errors"])
         + list(store_res["errors"])
         + list(storefront_css_res["errors"])
+        + list(akasha_res["errors"])
     )
     combined = {
         "ok": len(all_errors) == 0,
@@ -931,6 +942,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         "lint": lint_res,
         "store": store_res,
         "storefront_css": storefront_css_res,
+        "akasha": akasha_res,
         "errors": all_errors,
     }
     if args.json:
@@ -941,6 +953,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             ("maat-kit.min.js", "<=", kit_res),
             ("maat-layout-lint.min.js", "<=", lint_res),
             ("maat-store.min.js", "<=", store_res),
+            ("maat-akasha.min.js", "<=", akasha_res),
         ):
             if res["ok"]:
                 print(
