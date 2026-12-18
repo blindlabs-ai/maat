@@ -396,11 +396,83 @@ def merge_contract_specs(*specs: Optional[MaatContractSpec]) -> MaatContractSpec
     )
 
 
+PLATONIC_RULE_AXIS: Dict[str, str] = {
+    "MAAT-01": "CARRIER",
+    "MAAT-02": "CARRIER",
+    "MAAT-03": "CARRIER",
+    "MAAT-04": "FLOW",
+    "MAAT-05": "FLOW",
+    "MAAT-06": "CARRIER",
+    "MAAT-07": "CARRIER",
+    "MAAT-08": "AUTH",
+    "MAAT-09": "CARRIER",
+    "MAAT-10": "CARRIER",
+    "MAAT-11": "FLOW",
+    "MAAT-12": "FLOW",
+    "MAAT-13": "AUTH",
+    "MAAT-14": "CARRIER",
+    "MAAT-15": "FLOW",
+    "MAAT-16": "AUTH",
+    "MAAT-17": "AUTH",
+    "MAAT-18": "FLOW",
+    "MAAT-19": "CARRIER",
+    "MAAT-20": "AUTH",
+    "MAAT-21": "FLOW",
+    "MAAT-22": "AUTH",
+    "MAAT-23": "AUTH",
+    "MAAT-24": "FLOW",
+    "MAAT-25": "AUTH",
+    "MAAT-26": "CARRIER",
+    "MAAT-27": "FLOW",
+    "MAAT-28a": "CARRIER",
+    "MAAT-28b": "FLOW",
+    "MAAT-28c": "FLOW",
+    "MAAT-28d": "AUTH",
+    "MAAT-28e": "FLOW",
+    "MAAT-29": "FLOW",
+    "MAAT-30": "FLOW",
+    "MAAT-30a": "CARRIER",
+    "MAAT-30b": "FLOW",
+    "MAAT-30c": "FLOW",
+    "MAAT-30d": "FLOW",
+    "MAAT-30e": "AUTH",
+}
+
+
+def rule_to_platonic_axis(rule_id: str, subrule: str = "") -> str:
+    """Project any MAAT rule or subrule ID onto its canonical Lean-proved Platonic axis."""
+    sub = str(subrule or "").strip()
+    if sub in PLATONIC_RULE_AXIS:
+        return PLATONIC_RULE_AXIS[sub]
+    rid = str(rule_id or "").strip()
+    if rid in PLATONIC_RULE_AXIS:
+        return PLATONIC_RULE_AXIS[rid]
+    if "-" in rid:
+        tail = rid.split("-", 1)[1]
+        norm = f"MAAT-{tail}"
+        if norm in PLATONIC_RULE_AXIS:
+            return PLATONIC_RULE_AXIS[norm]
+    return "FLOW"
+
+
+def summarize_platonic_shape(findings: Sequence[Dict[str, Any]]) -> Dict[str, int]:
+    """Compute exact non-negative 3-axis defect norm Phi(M) = CARRIER + FLOW + AUTH."""
+    counts = {"CARRIER": 0, "FLOW": 0, "AUTH": 0}
+    for f in findings:
+        ax = rule_to_platonic_axis(str(f.get("rule", "")), str(f.get("subrule", "")))
+        counts[ax] = counts.get(ax, 0) + 1
+    counts["total_defect"] = counts["CARRIER"] + counts["FLOW"] + counts["AUTH"]
+    return counts
+
+
 __all__ = [
     "MaatContractSpec",
+    "PLATONIC_RULE_AXIS",
     "discover_contract_spec",
     "extract_page_contract_spec",
     "load_contract_spec",
     "merge_contract_specs",
     "parse_token_shorthand",
+    "rule_to_platonic_axis",
+    "summarize_platonic_shape",
 ]

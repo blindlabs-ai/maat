@@ -3842,6 +3842,11 @@ def run_self_audit(root_dir: Optional[Path] = None) -> Dict[str, Any]:
         for ep in sorted(e2e_dir.glob("*.py")):
             if ep.is_file():
                 self_files.append(f"maat_e2e/{ep.name}")
+    proofs_dir = root / "proofs"
+    if proofs_dir.is_dir():
+        for lp in sorted(proofs_dir.glob("*.lean")):
+            if lp.is_file():
+                self_files.append(f"proofs/{lp.name}")
 
     checked_files: List[str] = []
     for rel in self_files:
@@ -3872,6 +3877,15 @@ def run_self_audit(root_dir: Optional[Path] = None) -> Dict[str, Any]:
             _adding_finding(findings, "MAAT-16", f"{rel}: contains raw vendor trademark hex/path literal", suggested_fix=f"Hex-decode or remove vendor trademark pattern in {rel}.")
         if rel.endswith((".js", ".css")) and _EXTERNAL_CDN_RE.search(text):
             _adding_finding(findings, "MAAT-16", f"{rel}: contains external CDN/font URL", suggested_fix=f"Remove external CDN URL from {rel}.")
+        if rel.endswith(".lean"):
+            for bad_kw in ("sorry", "sorryAx", "admit", "axiom", "native_decide", "ofReduceBool", "ofReduceNat"):
+                if re.search(rf"\b{bad_kw}\b", text):
+                    _adding_finding(
+                        findings,
+                        "MAAT-16",
+                        f"{rel}: contains forbidden Lean proof shortcut '{bad_kw}'",
+                        suggested_fix=f"Replace '{bad_kw}' in {rel} with a constructive Init-only proof.",
+                    )
 
     # 3. Synthesize and self-lint every maat_forge archetype when maat_forge.py is present
     forged_archetypes: List[str] = []
@@ -4207,6 +4221,8 @@ def check_app(
         adapter_paths=adapter_paths,
         contract_path=contract_path,
     )
+    from maat_e2e.ontology_spec import rule_to_platonic_axis, summarize_platonic_shape
+
     if rule_prefix != "MAAT":
         for f in findings:
             if f.get("rule", "").startswith("MAAT-"):
@@ -4214,6 +4230,7 @@ def check_app(
 
     by_rule: Dict[str, int] = {}
     for f in findings:
+        f["shape_axis"] = rule_to_platonic_axis(f.get("rule", ""), f.get("subrule", ""))
         by_rule[f["rule"]] = by_rule.get(f["rule"], 0) + 1
 
     return {
@@ -4226,6 +4243,7 @@ def check_app(
         "local_files": [str(p.resolve()) for p in local_js_paths + css_files],
         "findings_count": len(findings),
         "by_rule": by_rule,
+        "platonic_shape": summarize_platonic_shape(findings),
         "findings": findings,
     }
 
@@ -4324,6 +4342,14 @@ def main(argv: Optional[List[str]] = None, default_rule_prefix: str = "MAAT") ->
     parser.add_argument("--consumer-url", default="", help="Optional consumer base URL for cross-app --e2e-spec steps (target='consumer')")
     parser.add_argument("--api-e2e-token", default=os.environ.get("MAAT_E2E_TOKEN", ""), help="Optional auth token header value for --e2e-spec")
     parser.add_argument("--e2e-spec", default=None, help="Path to declarative maat.e2e.json spec")
+    parser.add_argument("--spec-pipeline", action="store_true", help="Run MAAT-29 auto-generated spec sheet & composable middleware layout checks")
+    parser.add_argument("--emit-spec", default=None, help="Write auto-generated canonical spec sheet to path")
+    parser.add_argument("--chrome-url", default="", help="Optional live URL for MAAT-29e headless Chrome DOM geometry probe")
+    parser.add_argument("--ext", action="append", default=[], help="Optional custom middleware extension (module:func)")
+    parser.add_argument("--service", action="append", default=[], help="Service file or directory for MAAT-30 cross-service side-effect, derivation-domain & timeout IR")
+    parser.add_argument("--mesh-fuzz", default=None, help="Optional declarative JSON spec for MAAT-30e SplitMix64 side-effect & latency-jitter fuzzing")
+    parser.add_argument("--mesh-seed", type=int, default=0x4D41415433300001, help="Deterministic SplitMix64 seed for --mesh-fuzz")
+    parser.add_argument("--mesh-rounds", type=int, default=4, help="Number of randomized rounds for --mesh-fuzz")
     parser.add_argument("--knockouts", action="store_true", help="Enable 5-way counterfactual knockouts for --e2e-spec")
     parser.add_argument("--sarif", action="store_true", help="Emit SARIF 2.1.0 JSON report on stdout")
     parser.add_argument("--receipt", default=None, help="Write deterministic SHA-256 receipt JSON to path")
@@ -4359,8 +4385,8 @@ def main(argv: Optional[List[str]] = None, default_rule_prefix: str = "MAAT") ->
                         print(f"    Fix: {item['suggested_fix']}", file=sys.stderr)
         return 0 if report["ok"] else 1
 
-    if not args.ui and not args.e2e_spec and not args.diff and not args.fix and not args.fix_dry_run:
-        parser.error("--ui is required unless --self, --e2e-spec, --diff, or --fix is specified")
+    if not args.ui and not args.e2e_spec and not args.diff and not args.fix and not args.fix_dry_run and not args.service and not args.mesh_fuzz:
+        parser.error("--ui is required unless --self, --e2e-spec, --diff, --fix, --service, or --mesh-fuzz is specified")
 
     changed_paths: Optional[List[Path]] = None
     if args.diff is not None:
@@ -4442,6 +4468,70 @@ def main(argv: Optional[List[str]] = None, default_rule_prefix: str = "MAAT") ->
             report["findings_count"] = len(report["findings"])
             report["by_rule"]["MAAT-20-E2E"] = sum(
                 1 for f in report["findings"] if f.get("rule") == "MAAT-20-E2E"
+            )
+
+    if args.ui and (args.spec_pipeline or args.emit_spec or args.chrome_url or args.ext):
+        from maat_e2e.spec_pipeline import MaatSpecPipeline, load_extension_middleware  # noqa: E402
+
+        pipeline = MaatSpecPipeline.from_files(
+            Path(args.ui),
+            server_path=Path(args.server) if args.server else None,
+            surface=args.surface,
+            chrome_url=args.chrome_url or "",
+        ).with_default_laws()
+        for ext_spec in args.ext or []:
+            pipeline = pipeline.use(load_extension_middleware(ext_spec))
+        s_rep = pipeline.verify()
+        report["spec_pipeline"] = {
+            "ok": s_rep["ok"],
+            "spec_sha256": s_rep["spec_sha256"],
+            "middlewares_count": s_rep["middlewares_count"],
+            "nodes_audited": s_rep["nodes_audited"],
+            "auto_e2e_steps": s_rep["auto_e2e_steps"],
+        }
+        if args.emit_spec:
+            sp = Path(args.emit_spec)
+            sp.parent.mkdir(parents=True, exist_ok=True)
+            sp.write_text(s_rep["spec_text"] + "\n", encoding="utf-8")
+            report["spec_pipeline"]["spec_path"] = str(sp)
+        if not s_rep["ok"]:
+            report["ok"] = False
+            report["findings"].extend(s_rep["findings"])
+            report["findings_count"] = len(report["findings"])
+            report["by_rule"]["MAAT-29"] = sum(
+                1 for f in report["findings"] if f.get("rule") == "MAAT-29"
+            )
+
+    if args.service or args.mesh_fuzz:
+        from maat_e2e.service_mesh_fuzz import check_service_mesh  # noqa: E402
+
+        svc_paths = [Path(s) for s in (args.service or [])]
+        if args.ui and Path(args.ui) not in svc_paths:
+            svc_paths.append(Path(args.ui))
+        fuzz_spec_obj = None
+        if args.mesh_fuzz:
+            fuzz_spec_obj = json.loads(Path(args.mesh_fuzz).read_text("utf-8"))
+        m_rep = check_service_mesh(
+            svc_paths,
+            fuzz_spec=fuzz_spec_obj,
+            seed=args.mesh_seed,
+            rounds=args.mesh_rounds,
+        )
+        report["service_mesh"] = {
+            "ok": m_rep["ok"],
+            "services": m_rep["services"],
+            "derivations_count": m_rep["derivations_count"],
+            "timeouts_count": m_rep["timeouts_count"],
+            "side_effects_count": m_rep["side_effects_count"],
+            "declarations_count": m_rep["declarations_count"],
+            "fuzz_ok": None if m_rep["fuzz"] is None else m_rep["fuzz"]["ok"],
+        }
+        if not m_rep["ok"]:
+            report["ok"] = False
+            report["findings"].extend(m_rep["findings"])
+            report["findings_count"] = len(report["findings"])
+            report["by_rule"]["MAAT-30"] = sum(
+                1 for f in report["findings"] if f.get("rule") == "MAAT-30"
             )
 
     if args.e2e_spec:

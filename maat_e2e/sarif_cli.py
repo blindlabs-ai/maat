@@ -49,6 +49,8 @@ _RULE_DESCRIPTIONS: Dict[str, str] = {
     "MAAT-26": "Integer-only money arithmetic and zero-decimal currency safety.",
     "MAAT-27": "Deterministic WCAG 2.2 AA labels, dialogs, and button types.",
     "MAAT-28": "Typed token-length capacity, producer-consumer closure, DOM single-writer, and drop-in adapter contracts.",
+    "MAAT-29": "Auto-generated spec sheets, composable middleware pipeline, CSS grid/flex text-clip guards, CTA density budget, and live Chrome geometry.",
+    "MAAT-30": "Cross-service derivation-domain commutativity, synchronous timeout monotonicity, side-effect binding closure, and SplitMix64 sink-oracle fuzzing.",
     "MAAT-E2E": "Declarative HTTP E2E contract, DOM shadow probes, and 6-way counterfactual knockouts.",
 }
 
