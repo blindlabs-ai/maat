@@ -67,6 +67,63 @@ export interface ZransStatus {
   readonly url: string;
 }
 
+export interface LiveReloadSwapResult {
+  swapped: number;
+  failed: number;
+  total: number;
+}
+
+export interface LiveReloadPendingUpdate {
+  ok: true;
+  pageId: string;
+  version: string;
+  changedAssets: string[];
+  cssOnly: false;
+  preserveConnections: boolean;
+  manifest: Record<string, unknown>;
+}
+
+export interface LiveReloadCheckOk {
+  ok: true;
+  initial: boolean;
+  changed: boolean;
+  pageId: string;
+  version: string;
+  changedAssets: string[];
+  cssOnly: boolean;
+  preserveConnections: boolean;
+  pendingUpdate: LiveReloadPendingUpdate | null;
+  manifest: Record<string, unknown>;
+}
+
+export interface LiveReloadCheckError {
+  ok: false;
+  status: number;
+}
+
+export type LiveReloadCheckResult = LiveReloadCheckOk | LiveReloadCheckError;
+
+export interface LiveReloadOptions {
+  versionUrl?: string;
+  pageId?: string;
+  cssMatch?: string | RegExp | ((href: string) => boolean);
+  onUpdate?: (info: LiveReloadCheckOk) => void;
+  canReloadNow?: () => boolean;
+  preserveConnections?: boolean;
+  cssHotSwapSafe?: boolean;
+  intervalMs?: number;
+  hotSwapTimeoutMs?: number;
+  fetch?: FetchLike;
+}
+
+export interface LiveReloadHandle {
+  checkOnce(): Promise<LiveReloadCheckResult>;
+  hotSwapCss(token?: string | number, targets?: string[]): Promise<LiveReloadSwapResult>;
+  getPendingUpdate(): LiveReloadPendingUpdate | null;
+  applyPendingUpdate(): boolean;
+  stop(): void;
+}
+
 export interface AkashaRuntime {
   installSidecar(spec: Record<string, unknown>): unknown;
   listSidecars(): Array<Record<string, unknown>>;
@@ -78,6 +135,7 @@ export interface AkashaRuntime {
   execute<T = unknown>(doc: string, vars?: Record<string, unknown>): Promise<{ data: T }>;
   program<TModel, TMsgType extends string = string>(spec: ProgramSpec<TModel, TMsgType>): ProgramHandle<TModel, TMsgType>;
   hydrate(container: ParentNode, prog?: ProgramHandle<unknown, string>): () => void;
+  enableLiveReload(opts?: LiveReloadOptions): LiveReloadHandle;
   encodeAgqlOptimal(payload: BytesInput, flags?: number): Uint8Array;
   decodeAgqlFrame(wire: BytesInput): AgqlFrame;
   configureZrans(opts?: ZransOptions): ZransStatus;
@@ -85,6 +143,13 @@ export interface AkashaRuntime {
   getZransStatus(): ZransStatus;
   compressWithZrans(payload: BytesInput, flags?: number): Promise<SealedWireResult>;
   decompressWithZrans(wire: BytesInput): Promise<AgqlFrame>;
+  sealSecretAndUntrusted(secret: BytesInput, untrusted: BytesInput, opts?: { profile?: number; nonceSeed?: number | [number, number] }): Promise<Uint8Array>;
+  openZpe2Pair(wire: BytesInput, maxBytes?: number): Promise<{ secret: Uint8Array; untrusted: Uint8Array }>;
+  setTunnelDomain(domainLo: number, domainHi?: number): Promise<void>;
+  domainTunnelEncode(domainLo: number, domainHi: number, payload: BytesInput): Promise<Uint8Array>;
+  domainTunnelDecode(wire: BytesInput, maxBytes?: number): Promise<Uint8Array>;
+  sealEnvelopeZpe2(secret: BytesInput, untrusted: BytesInput, aesKey: CryptoKey, aad?: BytesInput, opts?: { profile?: number; nonceSeed?: number | [number, number]; flags?: number }): Promise<SealedWireResult>;
+  unsealEnvelopeZpe2(wire: BytesInput, aesKey: CryptoKey, aad?: BytesInput, maxBytes?: number): Promise<{ secret: Uint8Array; untrusted: Uint8Array }>;
   sealEnvelope(payload: BytesInput, aesKey: CryptoKey, aad?: BytesInput, flags?: number): Promise<SealedWireResult>;
   unsealEnvelope(wire: BytesInput, aesKey: CryptoKey, aad?: BytesInput): Promise<AgqlFrame>;
   readonly CodecTag: CodecTagMap;
@@ -347,6 +412,7 @@ export const Crypto: {
 };
 
 export function createAkasha(opts?: { endpoint?: string; fetch?: FetchLike }): AkashaRuntime;
+export function enableLiveReload(opts?: LiveReloadOptions): LiveReloadHandle;
 export function configureZrans(opts?: ZransOptions): ZransStatus;
 export function loadZrans(opts?: ZransOptions): Promise<boolean>;
 export function getZransStatus(): ZransStatus;

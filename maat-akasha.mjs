@@ -31,7 +31,14 @@ const _akasha = (() => {
   var AKASHA_BUS_NAME = "maat-akasha";
   var ZRANS_WASM_URL = "/cdn/zero_rans_bytes.wasm";
   var ZRANS_FALLBACK_URL = "/shared/mesh/v1/zero_rans_bytes.wasm?v=1";
-  var zransConfig = { enabled: true, url: ZRANS_WASM_URL, fallbackUrl: ZRANS_FALLBACK_URL, bytes: null };
+  var PINNED_ZRANS_WASM_SHA256 = "4b9b2867913169c7040402ceab01288ae2322f21a0c7517cb1cda42eacce5e2c";
+  var zransConfig = {
+    enabled: true,
+    url: ZRANS_WASM_URL,
+    fallbackUrl: ZRANS_FALLBACK_URL,
+    bytes: null,
+    expectedSha256: PINNED_ZRANS_WASM_SHA256
+  };
   var zransLoaded = false;
 
   var CODEC_PLAIN_UTF8 = 0;
@@ -169,6 +176,9 @@ const _akasha = (() => {
     if (typeof cfg.url === "string" && cfg.url.trim()) zransConfig.url = cfg.url.trim();
     if (typeof cfg.fallbackUrl === "string") zransConfig.fallbackUrl = cfg.fallbackUrl.trim();
     if (cfg.bytes !== undefined) zransConfig.bytes = cfg.bytes ? toU8(cfg.bytes) : null;
+    if (typeof cfg.expectedSha256 === "string" && cfg.expectedSha256.trim()) {
+      zransConfig.expectedSha256 = cfg.expectedSha256.trim().toLowerCase();
+    }
     zransPromise = null;
     zransLoaded = false;
     return getZransStatus();
@@ -178,8 +188,24 @@ const _akasha = (() => {
     return Object.freeze({
       enabled: Boolean(zransConfig.enabled),
       loaded: Boolean(zransLoaded),
-      url: zransConfig.url
+      url: zransConfig.url,
+      expectedSha256: zransConfig.expectedSha256
     });
+  }
+
+  async function verifyZransSha256(rawBytes) {
+    var expected = zransConfig.expectedSha256;
+    if (!expected) return false;
+    var subtle = typeof crypto !== "undefined" && crypto.subtle ? crypto.subtle : null;
+    if (!subtle) return false;
+    var u8 = toU8(rawBytes);
+    var dig = new Uint8Array(await subtle.digest("SHA-256", u8));
+    var hex = "";
+    for (var i = 0; i < dig.length; i++) hex += dig[i].toString(16).padStart(2, "0");
+    if (hex.length !== expected.length) return false;
+    var diff = 0;
+    for (var j = 0; j < hex.length; j++) diff |= hex.charCodeAt(j) ^ expected.charCodeAt(j);
+    return diff === 0;
   }
 
   async function instantiateZransFromUrl(url) {
@@ -187,17 +213,11 @@ const _akasha = (() => {
     try {
       var resp = await fetch(url, { credentials: "same-origin" });
       if (!resp.ok) return null;
-      var inst = null;
-      if (WebAssembly.instantiateStreaming) {
-        try {
-          inst = (await WebAssembly.instantiateStreaming(resp.clone(), {})).instance;
-        } catch (_e1) {
-          inst = (await WebAssembly.instantiate(await resp.arrayBuffer(), {})).instance;
-        }
-      } else {
-        inst = (await WebAssembly.instantiate(await resp.arrayBuffer(), {})).instance;
-      }
-      return inst && inst.exports && inst.exports.zrb_version() === 1 ? inst.exports : null;
+      var buf = new Uint8Array(await resp.arrayBuffer());
+      if (!(await verifyZransSha256(buf))) return null;
+      var inst = (await WebAssembly.instantiate(buf, {})).instance;
+      var ver = inst && inst.exports && typeof inst.exports.zrb_version === "function" ? inst.exports.zrb_version() : 0;
+      return ver >= 1 && ver <= 4 ? inst.exports : null;
     } catch (_e2) {
       return null;
     }
@@ -216,8 +236,10 @@ const _akasha = (() => {
         if (typeof WebAssembly === "undefined") return null;
         if (zransConfig.bytes) {
           try {
+            if (!(await verifyZransSha256(zransConfig.bytes))) return null;
             var instB = (await WebAssembly.instantiate(zransConfig.bytes, {})).instance;
-            var exB = instB && instB.exports && instB.exports.zrb_version() === 1 ? instB.exports : null;
+            var verB = instB && instB.exports && typeof instB.exports.zrb_version === "function" ? instB.exports.zrb_version() : 0;
+            var exB = verB >= 1 && verB <= 4 ? instB.exports : null;
             if (exB) zransLoaded = true;
             return exB;
           } catch (_eb) {
@@ -258,7 +280,9 @@ const _akasha = (() => {
     }
     try {
       new Uint8Array(ex.memory.buffer, inPtr, classical.length).set(classical);
-      var n = ex.zrb_compress(inPtr, classical.length, outPtr, outCap);
+      var n = typeof ex.zrb_compress_profile === "function"
+        ? ex.zrb_compress_profile(inPtr, classical.length, outPtr, outCap, 2)
+        : ex.zrb_compress(inPtr, classical.length, outPtr, outCap);
       if (n > 0 && n + AGQL_HEADER_BYTES < classical.length) {
         var comp = new Uint8Array(ex.memory.buffer, outPtr, n).slice();
         return {
@@ -295,6 +319,188 @@ const _akasha = (() => {
       ex.zrb_free(inPtr, outer.payload.length);
       ex.zrb_free(outPtr, outer.origLen);
     }
+  }
+
+  function zransNoncePair(nonceSeed) {
+    if (Array.isArray(nonceSeed) || ArrayBuffer.isView(nonceSeed)) {
+      return [(nonceSeed[0] || 0) >>> 0, (nonceSeed[1] || 0) >>> 0];
+    }
+    if (typeof nonceSeed === "number") {
+      return [nonceSeed >>> 0, Math.floor(nonceSeed / 4294967296) >>> 0];
+    }
+    var rnd = new Uint32Array(2);
+    if (globalThis.crypto && typeof globalThis.crypto.getRandomValues === "function") {
+      globalThis.crypto.getRandomValues(rnd);
+    }
+    return [rnd[0] >>> 0, rnd[1] >>> 0];
+  }
+
+  async function sealSecretAndUntrusted(secret, untrusted, opts) {
+    var sec = toU8(secret);
+    var untr = toU8(untrusted);
+    var ex = await loadZransExports();
+    if (!ex || typeof ex.zrb_seal_secret_and_untrusted !== "function") {
+      throw new Error("zero_rans_abi_v4_unavailable");
+    }
+    var o = opts && typeof opts === "object" ? opts : {};
+    var pcode = typeof o.profile === "number" ? o.profile : 2;
+    var pair = zransNoncePair(o.nonceSeed);
+    var totalLen = sec.length + untr.length;
+    var outCap = typeof ex.zrb_max_compressed_len === "function"
+      ? ex.zrb_max_compressed_len(totalLen) + 128
+      : (totalLen + ZRANS_HEADROOM);
+    var secPtr = ex.zrb_alloc(sec.length);
+    var untrPtr = ex.zrb_alloc(untr.length);
+    var outPtr = ex.zrb_alloc(outCap);
+    if (!secPtr || !untrPtr || !outPtr) {
+      if (secPtr) ex.zrb_free(secPtr, sec.length);
+      if (untrPtr) ex.zrb_free(untrPtr, untr.length);
+      if (outPtr) ex.zrb_free(outPtr, outCap);
+      throw new Error("zero_rans_oom");
+    }
+    try {
+      if (sec.length > 0) new Uint8Array(ex.memory.buffer, secPtr, sec.length).set(sec);
+      if (untr.length > 0) new Uint8Array(ex.memory.buffer, untrPtr, untr.length).set(untr);
+      var n = ex.zrb_seal_secret_and_untrusted(
+        secPtr, sec.length, untrPtr, untr.length, outPtr, outCap, pcode, pair[0], pair[1]
+      );
+      if (n <= 0) throw new Error("zero_rans_zpe2_seal_failed:" + n);
+      return new Uint8Array(ex.memory.buffer, outPtr, n).slice();
+    } finally {
+      ex.zrb_free(secPtr, sec.length);
+      ex.zrb_free(untrPtr, untr.length);
+      ex.zrb_free(outPtr, outCap);
+    }
+  }
+
+  async function openZpe2Pair(wire, maxBytes) {
+    var raw = toU8(wire);
+    if (raw.length === 0) throw new Error("zero_rans_empty_wire");
+    var ex = await loadZransExports();
+    if (!ex || typeof ex.zrb_open_zpe2_pair !== "function") {
+      throw new Error("zero_rans_abi_v4_unavailable");
+    }
+    var limit = typeof maxBytes === "number" && maxBytes > 0 ? maxBytes : MAX_DECODED_BYTES;
+    var inPtr = ex.zrb_alloc(raw.length);
+    if (!inPtr) throw new Error("zero_rans_oom");
+    var secOutPtr = 0;
+    var untrOutPtr = 0;
+    var secLenPtr = 0;
+    var totalLen = 0;
+    try {
+      new Uint8Array(ex.memory.buffer, inPtr, raw.length).set(raw);
+      totalLen = ex.zrb_decompressed_len(inPtr, raw.length);
+      if (totalLen < 0 || totalLen > limit) throw new Error("zero_rans_invalid_zpe2_header");
+      secOutPtr = ex.zrb_alloc(totalLen);
+      untrOutPtr = ex.zrb_alloc(totalLen);
+      secLenPtr = ex.zrb_alloc(4);
+      if (!secOutPtr || !untrOutPtr || !secLenPtr) throw new Error("zero_rans_oom");
+      var untrLen = ex.zrb_open_zpe2_pair(
+        inPtr, raw.length, secOutPtr, totalLen, untrOutPtr, totalLen, secLenPtr
+      );
+      if (untrLen < 0) throw new Error("zero_rans_zpe2_open_failed:" + untrLen);
+      var secLen = new DataView(ex.memory.buffer, secLenPtr, 4).getUint32(0, true);
+      if (secLen + untrLen !== totalLen) throw new Error("zero_rans_zpe2_len_mismatch");
+      return {
+        secret: new Uint8Array(ex.memory.buffer, secOutPtr, secLen).slice(),
+        untrusted: new Uint8Array(ex.memory.buffer, untrOutPtr, untrLen).slice()
+      };
+    } finally {
+      ex.zrb_free(inPtr, raw.length);
+      if (secOutPtr) ex.zrb_free(secOutPtr, totalLen);
+      if (untrOutPtr) ex.zrb_free(untrOutPtr, totalLen);
+      if (secLenPtr) ex.zrb_free(secLenPtr, 4);
+    }
+  }
+
+  async function setTunnelDomain(domainLo, domainHi) {
+    var ex = await loadZransExports();
+    if (!ex || typeof ex.zrb_tunnel_set_domain !== "function") {
+      throw new Error("zero_rans_abi_v4_unavailable");
+    }
+    ex.zrb_tunnel_set_domain(domainLo >>> 0, (domainHi || 0) >>> 0);
+  }
+
+  async function domainTunnelEncode(domainLo, domainHi, payload) {
+    var raw = toU8(payload);
+    var ex = await loadZransExports();
+    if (!ex || typeof ex.zrb_domain_tunnel_encode !== "function") {
+      throw new Error("zero_rans_abi_v4_unavailable");
+    }
+    var outCap = raw.length + ZRANS_HEADROOM;
+    var inPtr = ex.zrb_alloc(raw.length);
+    var outPtr = ex.zrb_alloc(outCap);
+    if (!inPtr || !outPtr) {
+      if (inPtr) ex.zrb_free(inPtr, raw.length);
+      if (outPtr) ex.zrb_free(outPtr, outCap);
+      throw new Error("zero_rans_oom");
+    }
+    try {
+      if (raw.length > 0) new Uint8Array(ex.memory.buffer, inPtr, raw.length).set(raw);
+      var n = ex.zrb_domain_tunnel_encode(domainLo >>> 0, (domainHi || 0) >>> 0, inPtr, raw.length, outPtr, outCap);
+      if (n <= 0) throw new Error("zero_rans_domain_tunnel_encode_failed:" + n);
+      return new Uint8Array(ex.memory.buffer, outPtr, n).slice();
+    } finally {
+      ex.zrb_free(inPtr, raw.length);
+      ex.zrb_free(outPtr, outCap);
+    }
+  }
+
+  async function domainTunnelDecode(wire, maxBytes) {
+    var raw = toU8(wire);
+    if (raw.length === 0) throw new Error("zero_rans_empty_wire");
+    var ex = await loadZransExports();
+    if (!ex || typeof ex.zrb_domain_tunnel_decode !== "function") {
+      throw new Error("zero_rans_abi_v4_unavailable");
+    }
+    var cap = typeof maxBytes === "number" && maxBytes > 0 ? maxBytes : MAX_DECODED_BYTES;
+    var inPtr = ex.zrb_alloc(raw.length);
+    var outPtr = ex.zrb_alloc(cap);
+    if (!inPtr || !outPtr) {
+      if (inPtr) ex.zrb_free(inPtr, raw.length);
+      if (outPtr) ex.zrb_free(outPtr, cap);
+      throw new Error("zero_rans_oom");
+    }
+    try {
+      new Uint8Array(ex.memory.buffer, inPtr, raw.length).set(raw);
+      var n = ex.zrb_domain_tunnel_decode(inPtr, raw.length, outPtr, cap);
+      if (n < 0) throw new Error("zero_rans_domain_tunnel_decode_failed:" + n);
+      return new Uint8Array(ex.memory.buffer, outPtr, n).slice();
+    } finally {
+      ex.zrb_free(inPtr, raw.length);
+      ex.zrb_free(outPtr, cap);
+    }
+  }
+
+  async function sealEnvelopeZpe2(secret, untrusted, aesKey, aad, opts) {
+    var subtle = globalThis.crypto && globalThis.crypto.subtle;
+    if (!subtle) throw new Error("webcrypto_unavailable");
+    var zpe2 = await sealSecretAndUntrusted(secret, untrusted, opts);
+    var iv = new Uint8Array(GCM_IV_BYTES);
+    globalThis.crypto.getRandomValues(iv);
+    var alg = aad ? { name: "AES-GCM", iv: iv, additionalData: toU8(aad) } : { name: "AES-GCM", iv: iv };
+    var ct = new Uint8Array(await subtle.encrypt(alg, aesKey, zpe2));
+    var body = new Uint8Array(GCM_IV_BYTES + ct.length);
+    body.set(iv, 0);
+    body.set(ct, GCM_IV_BYTES);
+    return {
+      wire: packAgqlFrame(CODEC_E2EE_SEALED, (opts && opts.flags) || 0, zpe2.length, body),
+      stage: "zpe2-crime-shield+aes-256-gcm"
+    };
+  }
+
+  async function unsealEnvelopeZpe2(wire, aesKey, aad, maxBytes) {
+    var subtle = globalThis.crypto && globalThis.crypto.subtle;
+    if (!subtle) throw new Error("webcrypto_unavailable");
+    var env = decodeAgqlFrame(wire);
+    if (env.codec !== CODEC_E2EE_SEALED || env.payload.length < GCM_MIN_ENV_BYTES) {
+      throw new Error("agql_not_e2ee_envelope");
+    }
+    var iv = env.payload.subarray(0, GCM_IV_BYTES);
+    var ct = env.payload.subarray(GCM_IV_BYTES);
+    var alg = aad ? { name: "AES-GCM", iv: iv, additionalData: toU8(aad) } : { name: "AES-GCM", iv: iv };
+    var zpe2 = new Uint8Array(await subtle.decrypt(alg, aesKey, ct));
+    return openZpe2Pair(zpe2, maxBytes);
   }
 
   // --- 3. Compress-Then-Encrypt E2EE Envelope (AES-256-GCM, 0 Server Plaintext) ---
@@ -594,6 +800,86 @@ const _akasha = (() => {
       };
     }
 
+    function enableLiveReload(o) {
+      o = o || {};
+      var fn = function (x) { return typeof x === "function"; }, S = String, vc = "visibilitychange";
+      var id = S(o.pageId || (root && root.location && root.location.pathname) || "default");
+      var url = o.versionUrl || "/api/v1/asset-version", cm = o.cssMatch, onUp = fn(o.onUpdate) && o.onUpdate;
+      var can = fn(o.canReloadNow) && o.canReloadNow, keep = o.preserveConnections !== false;
+      var safe = o.cssHotSwapSafe !== false, ms = o.intervalMs || 5000, tmo = o.hotSwapTimeoutMs || 8000;
+      var f = o.fetch || cfg.fetch || (typeof fetch === "function" && fetch), stop = 0, busy = 0, base = 0, pCs = 1, lVer = "", lMap = {}, pend = null;
+      var gd = function () { return (root && root.document) || (typeof document !== "undefined" && document); };
+      var st = function (u) { return S(u).split(/[?#]/)[0]; };
+      var un = function (t) { if (t && t.unref) t.unref(); return t; };
+      var mk = function (ini, chg, v, ls, co, m) { return { ok: true, initial: ini, changed: chg, pageId: id, version: v, changedAssets: ls, cssOnly: co, preserveConnections: keep, pendingUpdate: pend, manifest: m }; };
+      var ev = function (k) { var d = gd(); if (d && d[k]) d[k](vc, onV); };
+      function apply() {
+        var l = root && root.location;
+        if (!pend || !l || !l.reload) return false;
+        pend = null; pCs = 1; l.reload(); return true;
+      }
+      function hotSwapCss(tok, ts) {
+        var d = gd(), ls, m = [], i, e, h, c, sw = 0, fa = 0;
+        if (d && d.querySelectorAll && d.createElement) {
+          ls = d.querySelectorAll('link[rel="stylesheet"]');
+          for (i = 0; i < ls.length; i += 1) {
+            e = ls[i]; h = (e.getAttribute && e.getAttribute("href")) || e.href || ""; c = st(h);
+            if (h && (!cm || (cm.test ? cm.test(h) : (fn(cm) ? cm(h) : h.indexOf(cm) >= 0))) && (!ts || !ts.length || ts.some(function (t) { t = st(t); return c === t || c.endsWith("/" + t) || (t[0] === "/" && c.endsWith(t)); }))) m.push([e, h]);
+          }
+        }
+        if (!m.length) return Promise.resolve({ swapped: 0, failed: 0, total: 0 });
+        tok = encodeURIComponent(tok == null ? Date.now() : tok);
+        return Promise.all(m.map(function (it) {
+          return new Promise(function (res) {
+            var oe = it[0], ne = d.createElement("link"), done = 0, td, p = oe.parentNode;
+            var sp = S(it[1]).split("#"), qp = sp[0].split("?"), qs = (qp[1] || "").replace(/(^|&)_ak_v=[^&]*/g, "").replace(/^&/, "");
+            function fin(ok) {
+              if (done) return;
+              done = 1; clearTimeout(td);
+              var n = ok ? oe : ne;
+              if (ok) sw += 1; else fa += 1;
+              if (n.parentNode) n.parentNode.removeChild(n);
+              res(ok);
+            }
+            ne.rel = "stylesheet";
+            ["type", "media", "crossOrigin"].forEach(function (k) { if (oe[k]) ne[k] = oe[k]; });
+            ne.onload = fin.bind(0, 1); ne.onerror = fin.bind(0, 0);
+            td = setTimeout(fin.bind(0, 0), tmo);
+            ne.href = qp[0] + "?" + (qs ? qs + "&" : "") + "_ak_v=" + tok + (sp[1] != null ? "#" + sp[1] : "");
+            if (p && p.insertBefore) p.insertBefore(ne, oe.nextSibling || null);
+            else if (d.head) d.head.appendChild(ne);
+            else fin(0);
+          });
+        })).then(function () { return { swapped: sw, failed: fa, total: m.length }; });
+      }
+      async function checkOnce() {
+        if (!f) return { ok: false, status: 0 };
+        var r = await f(url, { cache: "no-store", headers: { "Cache-Control": "no-cache" } });
+        if (!r || !r.ok) return { ok: false, status: (r && +r.status) || 0 };
+        var m = await r.json(), v = m && m.version != null ? S(m.version) : ((r.headers && r.headers.get && r.headers.get("etag")) || "");
+        var a = (m && m.assets) || {}, cur = {}, ch = [], k;
+        for (k in a) cur[k] = S(a[k]);
+        if (!base) { base = 1; lVer = v; lMap = cur; return mk(true, false, v, ch, false, m); }
+        for (k in cur) if (lMap[k] !== cur[k]) ch.push(k);
+        for (k in lMap) if (!(k in cur)) ch.push(k);
+        if (!ch.length && v === lVer) { if (pend && can && can()) apply(); return mk(false, false, v, ch, false, m); }
+        lVer = v; lMap = cur;
+        var css = ch.filter(function (x) { return /\.css([?#]|$)/i.test(x); }), nc = !ch.length || css.length < ch.length, co = css.length > 0 && !nc, cs = safe && pCs && !(m && m.cssHotSwapSafe === false);
+        if (nc && !cs) pCs = 0;
+        if (nc || pend) { pend = mk(false, true, v, Array.from(new Set((pend ? pend.changedAssets : []).concat(ch))), false, m); delete pend.pendingUpdate; }
+        if (css.length && ((co && !pend) || cs)) await hotSwapCss(v || Date.now(), css);
+        var info = mk(false, true, v, ch, co, m);
+        publish("akasha:live:update:" + id, info);
+        if (can && pend && can()) apply(); else if (onUp) onUp(info); else if (nc && !keep) apply();
+        return info;
+      }
+      function tick() { var d = gd(); if (!stop && !busy && !(d && d.visibilityState && d.visibilityState !== "visible")) { busy = 1; checkOnce().catch(function () {}).then(function () { busy = 0; }); } }
+      function onV() { var d = gd(); if (d && d.visibilityState === "visible") tick(); }
+      var tm = un(setInterval(tick, ms));
+      ev("addEventListener");
+      return Object.freeze({ checkOnce: checkOnce, hotSwapCss: hotSwapCss, getPendingUpdate: function () { return pend; }, applyPendingUpdate: apply, stop: function () { stop = 1; clearInterval(tm); ev("removeEventListener"); } });
+    }
+
     return Object.freeze({
       installSidecar: installSidecar,
       listSidecars: function () { return Array.from(sidecars.values()); },
@@ -605,6 +891,7 @@ const _akasha = (() => {
       execute: execute,
       program: program,
       hydrate: hydrate,
+      enableLiveReload: enableLiveReload,
       encodeAgqlOptimal: encodeAgqlOptimal,
       decodeAgqlFrame: decodeAgqlFrame,
       configureZrans: configureZrans,
@@ -612,6 +899,13 @@ const _akasha = (() => {
       getZransStatus: getZransStatus,
       compressWithZrans: compressWithZrans,
       decompressWithZrans: decompressWithZrans,
+      sealSecretAndUntrusted: sealSecretAndUntrusted,
+      openZpe2Pair: openZpe2Pair,
+      setTunnelDomain: setTunnelDomain,
+      domainTunnelEncode: domainTunnelEncode,
+      domainTunnelDecode: domainTunnelDecode,
+      sealEnvelopeZpe2: sealEnvelopeZpe2,
+      unsealEnvelopeZpe2: unsealEnvelopeZpe2,
       sealEnvelope: sealEnvelope,
       unsealEnvelope: unsealEnvelope,
       CodecTag: CodecTag
@@ -1646,6 +1940,14 @@ const _core = (() => {
 
   function createMailClient(dataClient) {
     return Object.freeze({
+      getHealth: function () { return dataClient.request("/health", { method: "GET" }); },
+      getZkSalt: function (address) { return dataClient.request("/api/v1/auth/zk-salt?address=" + encodeURIComponent(String(address || "").trim().toLowerCase()), { method: "GET" }); },
+      zkRegister: function (p) { return dataClient.request("/api/v1/auth/zk-register", { method: "POST", body: p }); },
+      zkLogin: function (address, authVerifierB64) { return dataClient.request("/api/v1/auth/zk-login", { method: "POST", body: { address: address, auth_verifier_b64: authVerifierB64 } }); },
+      sessionSync: function (signedHeaders) { return dataClient.request("/api/v1/auth/session-sync", { method: "POST", headers: signedHeaders || {}, body: {} }); },
+      logout: function () { return dataClient.request("/api/v1/auth/logout", { method: "POST", body: {} }); },
+      getInbox: function (address, signedHeaders) { return dataClient.request("/api/v1/mailboxes/" + encodeURIComponent(String(address || "").trim().toLowerCase()) + "/inbox", { method: "GET", headers: signedHeaders || {} }); },
+      getBlindPubkey: function () { return dataClient.request("/api/v1/blind/pubkey", { method: "GET" }); },
       sendMail: function (p) {
         return dataClient.request("/api/v1/mail/send", { method: "POST", body: { from: p.from, to: p.to, subject: p.subject, text: p.text, html: p.html } });
       },
@@ -2395,6 +2697,13 @@ export const loadZrans = _akasha.loadZrans;
 export const getZransStatus = _akasha.getZransStatus;
 export const compressWithZrans = _akasha.compressWithZrans;
 export const decompressWithZrans = _akasha.decompressWithZrans;
+export const sealSecretAndUntrusted = _akasha.sealSecretAndUntrusted;
+export const openZpe2Pair = _akasha.openZpe2Pair;
+export const setTunnelDomain = _akasha.setTunnelDomain;
+export const domainTunnelEncode = _akasha.domainTunnelEncode;
+export const domainTunnelDecode = _akasha.domainTunnelDecode;
+export const sealEnvelopeZpe2 = _akasha.sealEnvelopeZpe2;
+export const unsealEnvelopeZpe2 = _akasha.unsealEnvelopeZpe2;
 export const sealEnvelope = _akasha.sealEnvelope;
 export const unsealEnvelope = _akasha.unsealEnvelope;
 export const akasha = _akasha;
